@@ -241,4 +241,19 @@ contract ClearlineInvariantTest is TestBase {
             }
         }
     }
+
+    /// @notice maxNetDebitOf() always enforces the post-default Cover-1 auto-throttle:
+    ///         activeNetDebit + maxNetDebitOf <= min(4 * initialMargin, initialMargin + totalDefaultFund).
+    function invariant_maxNetDebitRespectsCover1Throttle() public view {
+        uint256 df = ch.totalDefaultFund();
+        for (uint256 i = 0; i < 5; ++i) {
+            address a = actors[i];
+            uint256 room = ch.maxNetDebitOf(a);
+            if (room > 0) {
+                uint256 projected = ch.activeNetDebit(a) + room;
+                assertLe(projected, ch.initialMargin(a) * ch.MARGIN_MULTIPLIER(), "ROOM_EXCEEDS_4X");
+                assertLe(projected, ch.initialMargin(a) + df, "ROOM_EXCEEDS_COVER1");
+            }
+        }
+    }
 }

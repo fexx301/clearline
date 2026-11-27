@@ -196,6 +196,62 @@ contract ClearlineClearinghouseTest is TestBase {
         assertEq(ch.defaultFundBalanceOf(auditScan), 0, "honest DF share withdrawn cleanly");
     }
 
+    /// @notice Post-Default Cover-1 Auto-Throttle & Replenishment Gate:
+    ///         After Epoch 1's $0.1820 default draws the Default Fund from $0.1500 down to $0.0180,
+    ///         Round 2 automatically throttles max net debit from $0.2000 down to $0.0680 ($0.0500 bond + $0.0180 fund)
+    ///         and rejects higher exposure with Cover1CapExceeded until operators replenish the fund.
+    function test_postDefault_Cover1AutoThrottle_And_Replenishment() public {
+        (ClearlineClearinghouse.LegInput[] memory debtors, ClearlineClearinghouse.LegInput[] memory creditors) =
+            _demoLegs();
+
+        vm.prank(coordinator);
+        uint256 ep1 = ch.openEpoch(
+            keccak256("ep1-default"), keccak256("excluded"), debtors, creditors, uint64(block.timestamp + 60), true
+        );
+        vm.warp(block.timestamp + 61);
+        ch.liquidateDefault(ep1, deskBroker);
+        ch.settleEpoch(ep1);
+
+        // Default Fund dropped $0.1500 -> $0.0180; honest member auditScan's maxNetDebit auto-throttles to $0.0680
+        assertEq(ch.totalDefaultFund(), 18_000, "DF dropped to 18_000");
+        assertEq(ch.maxNetDebitOf(auditScan), 68_000, "auto-throttled to bond (50k) + remaining DF (18k)");
+
+        // Attempting to open Round 2 at $0.1000 (uncovered $0.0500 > remaining DF $0.0180) reverts with Cover1CapExceeded!
+        ClearlineClearinghouse.LegInput[] memory d2 = new ClearlineClearinghouse.LegInput[](1);
+        d2[0] = ClearlineClearinghouse.LegInput({account: auditScan, amount: 100_000});
+        ClearlineClearinghouse.LegInput[] memory c2 = new ClearlineClearinghouse.LegInput[](1);
+        c2[0] = ClearlineClearinghouse.LegInput({account: depthSight, amount: 100_000});
+
+        vm.prank(coordinator);
+        vm.expectRevert(
+            abi.encodeWithSelector(ClearlineClearinghouse.Cover1CapExceeded.selector, auditScan, 50_000, 18_000)
+        );
+        ch.openEpoch(keccak256("ep2-unreplenished"), bytes32(0), d2, c2, uint64(block.timestamp + 60), true);
+
+        // Throttled Round 2 at $0.0680 ($0.0180 uncovered == remaining DF) succeeds and stays 100% Cover-1 solvent!
+        d2[0].amount = 68_000;
+        c2[0].amount = 68_000;
+        vm.prank(coordinator);
+        uint256 ep2 = ch.openEpoch(keccak256("ep2-throttled"), bytes32(0), d2, c2, uint64(block.timestamp + 60), true);
+        assertEq(ep2, 2, "throttled round admitted safely");
+
+        // Settle throttled Round 2 via HSP, then replenish Default Fund back to $0.1500 -> full $0.2000 unlocks!
+        address r2 = ch.predictDebtorReceiver(ep2, auditScan);
+        vm.prank(auditScan);
+        token.transfer(r2, 68_000);
+        ch.sweepDebtor(ep2, auditScan);
+        ch.settleEpoch(ep2);
+
+        // 4 remaining honest operators top up $0.0330 each (4 * 33_000 = 132_000 -> totalDefaultFund = 150_000)
+        address[4] memory honest = [auditScan, depthSight, chainFeed, veriCheck];
+        for (uint256 i = 0; i < 4; ++i) {
+            vm.prank(honest[i]);
+            ch.depositDefaultFund(33_000);
+        }
+        assertEq(ch.totalDefaultFund(), 150_000, "Cover-1 fund replenished to 150_000");
+        assertEq(ch.maxNetDebitOf(auditScan), 200_000, "full 4x clearing capacity unlocked after replenishment");
+    }
+
     /// @notice Catastrophic >Cover-1 default triggers Tier 3 Pro-Rata Allocation + Default Fund Wipeout Isolation.
     function test_defaultWaterfall_CatastrophicTier3_ProRata_And_WipeoutIsolation() public {
         // Two debtors each owe $0.2000 ($0.4000 total) against only $0.1000 combined bonds + $0.1500 Default Fund = $0.2500 max recovery

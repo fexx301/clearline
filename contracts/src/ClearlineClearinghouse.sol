@@ -167,6 +167,7 @@ contract ClearlineClearinghouse {
     error UnsortedOrDuplicateAccount(address account);
     error ConservationViolated(uint256 totalDebits, uint256 totalCredits);
     error MarginCapExceeded(address debtor, uint256 netDebit, uint256 maxAllowed);
+    error Cover1CapExceeded(address debtor, uint256 uncoveredExposure, uint256 availableDefaultFund);
     error CounterpartyNotAllowed(address debtor, address creditor);
     error DeadlineInPast();
     error DebtorNotFound(uint256 epochId, address debtor);
@@ -385,6 +386,11 @@ contract ClearlineClearinghouse {
 
             if (projectedDebit > initialMargin[d]) {
                 uint256 uncovered = projectedDebit - initialMargin[d];
+                // Post-default Cover-1 auto-throttle: never admit new uncovered exposure above available Default Fund.
+                // After a default draws down the fund, new epochs automatically throttle until replenished.
+                if (uncovered > totalDefaultFund) {
+                    revert Cover1CapExceeded(d, uncovered, totalDefaultFund);
+                }
                 if (uncovered > maxSingleUncovered) {
                     maxSingleUncovered = uncovered;
                 }
@@ -648,8 +654,10 @@ contract ClearlineClearinghouse {
 
     function maxNetDebitOf(address member) external view returns (uint256) {
         if (frozen[member]) return 0;
-        uint256 grossCap = initialMargin[member] * MARGIN_MULTIPLIER;
-        return grossCap > activeNetDebit[member] ? grossCap - activeNetDebit[member] : 0;
+        uint256 marginCap = initialMargin[member] * MARGIN_MULTIPLIER;
+        uint256 cover1Cap = initialMargin[member] + totalDefaultFund;
+        uint256 effectiveCap = marginCap < cover1Cap ? marginCap : cover1Cap;
+        return effectiveCap > activeNetDebit[member] ? effectiveCap - activeNetDebit[member] : 0;
     }
 
     function defaultFundBalanceOf(address member) external view returns (uint256) {
