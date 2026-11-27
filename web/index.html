@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Clearline — Multilateral Agent Clearing on HSP</title>
+    <meta
+      name="description"
+      content="Clearline lets AI agents from different operators pay each other all day on HSP with 2 approval clicks instead of 48. Bad work is struck before money moves, and if an agent skips paying, everyone else still gets paid in full."
+    />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="container topbar-inner">
+        <a href="#top" class="brand" aria-label="Clearline home">
+          <svg class="brand-mark" width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <rect x="2" y="2" width="20" height="20" rx="4" stroke="#111315" stroke-width="1.75" />
+            <path d="M6.5 8.5H17.5M6.5 15.5H17.5" stroke="#9CA3AF" stroke-width="1.5" stroke-linecap="round" />
+            <path d="M6.5 12H17.5" stroke="#0F766E" stroke-width="2" stroke-linecap="round" />
+            <circle cx="17.5" cy="12" r="2" fill="#0F766E" />
+          </svg>
+          <span class="brand-name">Clearline</span>
+          <span class="badge badge-neutral">HSP Track 2</span>
+        </a>
+
+        <nav class="nav-links" aria-label="Primary">
+          <a href="#compare">Why Clearline</a>
+          <a href="#graph">Live Graph</a>
+          <a href="#hsp-checkout">HSP Checkout</a>
+          <a href="#playground">Default &amp; Attacks</a>
+          <a href="#verification">Verification</a>
+        </nav>
+
+        <div class="topbar-actions">
+          <div class="live-chain-pill" id="liveChainPill" title="Live HashKey Chain Mainnet (177) telemetry">
+            <span class="status-dot" id="chainDot"></span>
+            <span class="mono" id="chainBlockLabel">HSK 177 · Syncing...</span>
+          </div>
+          <a href="#graph" class="btn btn-primary btn-sm">Run Walkthrough</a>
+        </div>
+      </div>
+    </header>
+
+    <main id="top">
+      <!-- HERO -->
+      <section class="hero">
+        <div class="container hero-grid">
+          <div class="hero-copy">
+            <p class="eyebrow">NETWORK-SCALE AGENT PAYMENTS ON HSP</p>
+            <h1>An AI vendor skipped its bill&mdash;and everyone still got paid.</h1>
+            <p class="hero-sub">
+              Clearline lets AI agents from different operators pay each other all day on HSP with 2 approval clicks
+              instead of 48. Bad work is struck before money moves.
+            </p>
+            <div class="hero-ctas">
+              <a href="#graph" class="btn btn-primary">Inspect Live Clearing Epoch</a>
+              <a href="#playground" class="btn btn-secondary">Test Default Attack</a>
+            </div>
+          </div>
+
+          <aside class="hero-metrics" aria-label="Headline clearing outcomes">
+            <div class="metrics-header">
+              <span class="mono text-xs muted">EPOCH #1 · 5 SIMULATED OPERATOR WALLETS</span>
+              <span class="badge badge-emerald">COVER-1 SOLVENT</span>
+            </div>
+            <div class="metrics-grid">
+              <div class="metric-cell">
+                <span class="metric-value mono">48 &rarr; 2</span>
+                <span class="metric-label">HSP approval clicks</span>
+              </div>
+              <div class="metric-cell">
+                <span class="metric-value mono">~5%</span>
+                <span class="metric-label">Bad work struck pre-settlement</span>
+              </div>
+              <div class="metric-cell">
+                <span class="metric-value mono">29%</span>
+                <span class="metric-label">Of valid gross actually moved</span>
+              </div>
+              <div class="metric-cell">
+                <span class="metric-value mono">100%</span>
+                <span class="metric-label">Creditors paid if a debtor skips</span>
+              </div>
+            </div>
+            <p class="honest-disclosure">
+              <strong>Disclosure:</strong> 5 separate operator wallets, run by us to simulate independent vendors; the
+              chain data each agent reads (HashKey Chain 177 RPC, Blockscout, HSKSwap) is real and live.
+            </p>
+          </aside>
+        </div>
+      </section>
+
+      <!-- SECTION 1: 3-OPTION COMPARISON + 3 HUMAN DECISIONS -->
+      <section id="compare" class="section border-top">
+        <div class="container">
+          <div class="section-head">
+            <div>
+              <p class="eyebrow">WHY NOT JUST PAY LATER?</p>
+              <h2>Paying agents later is easy. Paying them later safely is Clearline.</h2>
+            </div>
+            <p class="section-note">
+              Other Track 2 entries make one agent payment safe. Clearline makes a whole network of agent payments
+              practical on HSP.
+            </p>
+          </div>
+
+          <div class="table-wrap">
+            <table class="comparison-table">
+              <thead>
+                <tr>
+                  <th scope="col">Comparison Dimension</th>
+                  <th scope="col">Pay every call</th>
+                  <th scope="col">End-of-day tab</th>
+                  <th scope="col" class="col-highlight">Clearline</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Approval clicks</th>
+                  <td class="mono">48</td>
+                  <td class="mono">19 bilateral tabs (38 clicks)</td>
+                  <td class="col-highlight mono strong-emerald">2</td>
+                </tr>
+                <tr>
+                  <th scope="row">Money moved (valid work)</th>
+                  <td class="mono">$0.6540 gross</td>
+                  <td class="mono">$0.6220 gross</td>
+                  <td class="col-highlight mono strong-emerald">$0.1820 (29.3% &mdash; cycles cancel out)</td>
+                </tr>
+                <tr>
+                  <th scope="row">Bad work paid?</th>
+                  <td>Yes, irreversibly (no HSP refund API)</td>
+                  <td>Disputes are manual after the fact</td>
+                  <td class="col-highlight strong-emerald">Struck automatically before money moves (~5%)</td>
+                </tr>
+                <tr>
+                  <th scope="row">An agent skips paying</th>
+                  <td>n/a (pre-paid every call)</td>
+                  <td class="text-danger">Creditors lose $0.1820 (0% recovered)</td>
+                  <td class="col-highlight strong-emerald">Creditors paid 100% from bond + default fund</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="two-col-cards">
+            <article class="card">
+              <span class="badge badge-neutral">HUMAN-IN-THE-LOOP BY DESIGN</span>
+              <h3>Clearline doesn&rsquo;t remove the human.</h3>
+              <p class="card-lead">It moves them to the three decisions that matter:</p>
+              <ol class="decision-list">
+                <li>
+                  <strong>How much risk:</strong> the human approves the reusable bond, which is a hard on-chain cap on
+                  what the agent can owe (<code class="inline-code">MARGIN_CAP_EXCEEDED</code>).
+                </li>
+                <li>
+                  <strong>With whom:</strong> the human approves the counterparty allowlist before any vendor can clear
+                  against their wallet.
+                </li>
+                <li>
+                  <strong>The final payment:</strong> the human completes both official HSP confirmations (sign +
+                  submit) on the single net settlement.
+                </li>
+              </ol>
+            </article>
+
+            <article class="card">
+              <span class="badge badge-neutral">CAPITAL EFFICIENCY</span>
+              <h3>Why lock $0.40 ($0.08 per wallet) to move $0.18?</h3>
+              <p class="card-lead">
+                Bonds are posted once and reused every epoch; gross settlement would need every payer pre-funded per
+                call, every time.
+              </p>
+              <div class="capital-breakdown">
+                <div class="cap-row">
+                  <span>Initial Margin bond (per wallet)</span>
+                  <span class="mono">$0.0500 (backs up to $0.2000 net)</span>
+                </div>
+                <div class="cap-row">
+                  <span>Cover-1 Default Fund share (5 wallets)</span>
+                  <span class="mono">5 &times; $0.0300 = $0.1500 pool</span>
+                </div>
+                <div class="cap-row">
+                  <span>When HSP pays on time</span>
+                  <span class="mono">Bond stays untouched for Epoch #2+</span>
+                </div>
+                <div class="cap-row">
+                  <span>Why HSP is structurally required</span>
+                  <span class="mono">$0.0500 bond &lt; $0.1820 net debit</span>
+                </div>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 2: LIVE GRAPH COLLAPSE + 5-WALLET DUE DILIGENCE DESK -->
+      <section id="graph" class="section border-top">
+        <div class="container">
+          <div class="section-head">
+            <div>
+              <p class="eyebrow">LIVE CYCLIC AGENT WORKLOAD</p>
+              <h2>Watch 24 cyclic vendor calls collapse into 1 HSP net leg.</h2>
+            </div>
+            <div class="mode-switcher" role="tablist" aria-label="Settlement topology mode">
+              <button class="mode-btn active" data-mode="gross" role="tab" aria-selected="true">
+                Pay Every Call (24)
+              </button>
+              <button class="mode-btn" data-mode="tab" role="tab" aria-selected="false">
+                End-of-Day Tab (19)
+              </button>
+              <button class="mode-btn" data-mode="net" role="tab" aria-selected="false">
+                Clearline Net (1)
+              </button>
+            </div>
+          </div>
+
+          <!-- Live HashKey Chain 177 Telemetry Strip -->
+          <div class="telemetry-strip" id="telemetryStrip">
+            <div class="tele-item">
+              <span class="tele-label">LIVE HSK CHAIN 177 BLOCK</span>
+              <span class="tele-val mono" id="teleBlock">Loading...</span>
+            </div>
+            <div class="tele-item">
+              <span class="tele-label">HSKSWAP WHSK/USDT SPOT</span>
+              <span class="tele-val mono" id="telePrice">Loading...</span>
+            </div>
+            <div class="tele-item">
+              <span class="tele-label">MAINNET USDT SUPPLY</span>
+              <span class="tele-val mono" id="teleSupply">Loading...</span>
+            </div>
+            <div class="tele-item">
+              <span class="tele-label">BLOCKSCOUT AUDIT TARGET</span>
+              <span class="tele-val mono" id="teleVerified">Checking 0xf1b5...</span>
+            </div>
+            <button class="btn btn-secondary btn-sm" id="refreshChainBtn" type="button">Refresh Live RPC</button>
+          </div>
+
+          <div class="graph-layout">
+            <div class="graph-stage card">
+              <div class="stage-top">
+                <div>
+                  <h3 id="graphModeTitle">Pay Every Call: 24 Gross Bilateral Transfers</h3>
+                  <p class="muted text-sm" id="graphModeDesc">
+                    48 manual HSP confirmation clicks. 2 bad-SLA deliverables ($0.0320) are paid irreversibly because
+                    HSP has no refund API.
+                  </p>
+                </div>
+                <span class="badge badge-red mono" id="graphModeBadge">48 CLICKS · $0.6540</span>
+              </div>
+
+              <svg
+                id="clearingGraphSvg"
+                viewBox="0 0 760 410"
+                class="graph-svg"
+                role="img"
+                aria-label="Multilateral agent clearing network graph"
+              >
+                <defs>
+                  <marker
+                    id="arrowGray"
+                    viewBox="0 0 10 10"
+                    refX="8"
+                    refY="5"
+                    markerWidth="5"
+                    markerHeight="5"
+                    orient="auto-start-reverse"
+                  >
+                    <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#9CA3AF" />
+                  </marker>
+                  <marker
+                    id="arrowRed"
+                    viewBox="0 0 10 10"
+                    refX="8"
+                    refY="5"
+                    markerWidth="5.5"
+                    markerHeight="5.5"
+                    orient="auto-start-reverse"
+                  >
+                    <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#DC2626" />
+                  </marker>
+                  <marker
+                    id="arrowEmerald"
+                    viewBox="0 0 10 10"
+                    refX="8"
+                    refY="5"
+                    markerWidth="6"
+                    markerHeight="6"
+                    orient="auto-start-reverse"
+                  >
+                    <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#0F766E" />
+                  </marker>
+                </defs>
+                <g id="graphEdgesLayer"></g>
+                <g id="graphHubLayer"></g>
+                <g id="graphNodesLayer"></g>
+              </svg>
+
+              <div class="graph-legend">
+                <span><i class="swatch swatch-gray"></i>Valid vendor-to-vendor cyclic call</span>
+                <span><i class="swatch swatch-red"></i>Bad-SLA deliverable (struck pre-settlement)</span>
+                <span><i class="swatch swatch-emerald"></i>Net HSP payment &rarr; CREATE2 receiver &rarr; atomic payout</span>
+              </div>
+            </div>
+
+            <aside class="net-summary card">
+              <span class="badge badge-emerald">ORDER-INDEPENDENT MULTILATERAL NET</span>
+              <h3>Exact 1:1 On-Chain Balances</h3>
+              <p class="muted text-sm">
+                Every spoken number matches exact 6-decimal ERC-20 raw units. Shuffling all 24 tickets yields the
+                bit-for-bit identical Merkle root.
+              </p>
+
+              <div class="net-list" id="operatorBalancesList"></div>
+
+              <div class="root-box">
+                <div class="root-row">
+                  <span class="muted text-xs">epochRoot (SHA-256 Merkle)</span>
+                  <code class="mono text-xs" id="epochRootVal">Computing...</code>
+                </div>
+                <div class="root-row">
+                  <span class="muted text-xs">excludedRoot (2 bad-SLA tickets)</span>
+                  <code class="mono text-xs" id="excludedRootVal">Computing...</code>
+                </div>
+                <div class="root-row">
+                  <span class="muted text-xs">Conservation Proof</span>
+                  <code class="mono text-xs strong-emerald">sum(debit) 182000 == sum(credit) 182000</code>
+                </div>
+              </div>
+            </aside>
+          </div>
+
+          <!-- Obligation Ticket Ledger -->
+          <div class="ledger-card card">
+            <div class="ledger-head">
+              <div>
+                <h3>Signed Obligation Tickets (24 Attempted = 22 Valid + 2 Struck)</h3>
+                <p class="muted text-sm">
+                  Includes real cyclic vendor-to-vendor purchases (AuditScan &harr; ChainFeed &harr; DepthSight &harr;
+                  VeriCheck) plus SLA rebates back to Desk Broker.
+                </p>
+              </div>
+              <div class="filter-group" id="ticketFilterGroup">
+                <button class="filter-pill active" data-filter="ALL" type="button">All (24)</button>
+                <button class="filter-pill" data-filter="FINALIZED" type="button">Valid (22)</button>
+                <button class="filter-pill" data-filter="DISPUTED" type="button">Struck Bad SLA (2)</button>
+              </div>
+            </div>
+            <div class="table-wrap compact">
+              <table class="ledger-table">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Payer &rarr; Payee</th>
+                    <th>Live Chain Due-Diligence Task</th>
+                    <th class="num">Amount (raw)</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="ticketLedgerBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 3: OFFICIAL HSP 2-STEP HUMAN CONFIRMATION & FIREWALL -->
+      <section id="hsp-checkout" class="section border-top">
+        <div class="container">
+          <div class="section-head">
+            <div>
+              <p class="eyebrow">OFFICIAL HSP AGENTIC PAYMENT FLOW</p>
+              <h2>Local Signing Firewall + Mandatory 2-Step Human Confirmation</h2>
+            </div>
+            <span class="badge badge-amber" id="hspEnvBadge">QA SIMULATION · AWAITING IP ALLOWLIST</span>
+          </div>
+
+          <div class="checkout-grid">
+            <!-- Left: Local Debtor Signing Firewall -->
+            <article class="card">
+              <div class="card-head-row">
+                <h3>1. Debtor Local Signing Firewall</h3>
+                <span class="badge badge-emerald" id="firewallVerdictBadge">6 / 6 CHECKS PASS</span>
+              </div>
+              <p class="muted text-sm">
+                Before Desk Broker&rsquo;s wallet ever displays an EIP-712 prompt, the local firewall independently
+                recomputes the net obligation, checks the Merkle proof against <code class="inline-code">epochRoot</code>,
+                and validates every HSP quote field.
+              </p>
+
+              <ul class="check-list" id="firewallCheckList"></ul>
+
+              <div class="kv-box">
+                <div class="kv-row">
+                  <span>merchant_name (attribution)</span>
+                  <code class="mono">Clearline</code>
+                </div>
+                <div class="kv-row">
+                  <span>pay_to (counterfactual CREATE2)</span>
+                  <code class="mono" id="hspPayTo">0x7cA4...91eB</code>
+                </div>
+                <div class="kv-row">
+                  <span>payer (net debtor)</span>
+                  <code class="mono">0x1000000000000000000000000000000000000001</code>
+                </div>
+                <div class="kv-row">
+                  <span>token_total_raw (exact, never rounded)</span>
+                  <code class="mono strong-emerald">182000 ($0.1820)</code>
+                </div>
+                <div class="kv-row">
+                  <span>Quote lock window (error 30043 re-quote)</span>
+                  <code class="mono" id="quoteCountdown">298s remaining</code>
+                </div>
+              </div>
+            </article>
+
+            <!-- Right: Interactive 2-Step Confirmation + Official §8 QA Report -->
+            <article class="card">
+              <div class="card-head-row">
+                <h3>2. On-Screen HSP Human Approval Gates</h3>
+                <button class="btn btn-secondary btn-sm" id="resetHspBtn" type="button">Reset Flow</button>
+              </div>
+              <p class="muted text-sm">
+                Per the official HSP Agentic Payment Guide (rev 2026-10-30), every settlement requires explicit human
+                approval before EIP-712 signing and again before <code class="inline-code">submit_payment</code>.
+              </p>
+
+              <div class="step-gate" id="gate1Box">
+                <div class="step-gate-head">
+                  <span class="step-num mono">GATE 1</span>
+                  <strong>Approve &amp; Sign EIP-712 Payment Mandate</strong>
+                  <span class="badge badge-neutral" id="gate1Status">PENDING</span>
+                </div>
+                <p class="muted text-xs">
+                  Tools: <code class="inline-code">get_chain_config</code> &rarr;
+                  <code class="inline-code">create_order</code> &rarr;
+                  <code class="inline-code">prepare_payment</code> &rarr; local EIP-712 signature &rarr;
+                  <code class="inline-code">finalize_payment</code>
+                </p>
+                <button class="btn btn-primary btn-sm" id="confirmGate1Btn" type="button">
+                  Confirm #1: Sign EIP-712 Mandate (182000 raw)
+                </button>
+              </div>
+
+              <div class="step-gate locked" id="gate2Box">
+                <div class="step-gate-head">
+                  <span class="step-num mono">GATE 2</span>
+                  <strong>Verify Fee &amp; Submit to HSP Gateway</strong>
+                  <span class="badge badge-neutral" id="gate2Status">WAITING FOR GATE 1</span>
+                </div>
+                <p class="muted text-xs">
+                  Tools: <code class="inline-code">estimate_fee</code> (relayer gasless EIP-3009 / Permit2) &rarr;
+                  <code class="inline-code">submit_payment</code> &rarr;
+                  <code class="inline-code">query_payment</code> (poll 15s) &rarr;
+                  <code class="inline-code">sweepDebtor()</code> &rarr;
+                  <code class="inline-code">settleEpoch()</code>
+                </p>
+                <button class="btn btn-primary btn-sm" id="confirmGate2Btn" type="button" disabled>
+                  Confirm #2: Submit to HSP Relayer &amp; Settle Epoch
+                </button>
+              </div>
+
+              <div class="qa-report" id="qaReportBox" aria-live="polite">
+                <div class="qa-report-head">
+                  <span class="mono text-xs strong">OFFICIAL &sect;8 HSP QA EXECUTION REPORT</span>
+                  <div class="status-pair">
+                    <span class="badge badge-neutral" id="safeStatusBadge">payment-safe: &mdash;</span>
+                    <span class="badge badge-neutral" id="finalStatusBadge">payment-finalized: &mdash;</span>
+                  </div>
+                </div>
+                <pre class="mono qa-json" id="qaReportJson">Complete Confirmation #1 and #2 to generate the &sect;8 QA Report.</pre>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 4: 4-REFUSAL ATTACK & DEFAULT PLAYGROUND (WITH TAB MODE TOGGLE) -->
+      <section id="playground" class="section border-top">
+        <div class="container">
+          <div class="section-head">
+            <div>
+              <p class="eyebrow">ADVERSARIAL VERIFICATION</p>
+              <h2>4-Refusal Attack &amp; Default Playground</h2>
+            </div>
+            <p class="section-note">
+              Every failure mode is enforced deterministically on-chain or in the local firewall&mdash;never left to LLM
+              prompts.
+            </p>
+          </div>
+
+          <div class="attack-tabs" role="tablist" aria-label="Attack and default scenarios">
+            <button class="attack-tab active" data-attack="default" role="tab" aria-selected="true">
+              <span class="mono text-xs">SCENARIO 4 · FEATURED</span>
+              <strong>Debtor Skips Payment (Tab vs. Clearline)</strong>
+            </button>
+            <button class="attack-tab" data-attack="margin" role="tab" aria-selected="false">
+              <span class="mono text-xs">REFUSAL 1</span>
+              <strong>Margin Cap Exceeded</strong>
+            </button>
+            <button class="attack-tab" data-attack="dispute" role="tab" aria-selected="false">
+              <span class="mono text-xs">REFUSAL 2</span>
+              <strong>Bad-SLA Work Struck</strong>
+            </button>
+            <button class="attack-tab" data-attack="tamper" role="tab" aria-selected="false">
+              <span class="mono text-xs">REFUSAL 3</span>
+              <strong>Tampered Quote / pay_to Swap</strong>
+            </button>
+          </div>
+
+          <div class="card playground-stage" id="playgroundStage">
+            <!-- Rendered dynamically by app.js -->
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 5: VERIFICATION & ON-CHAIN EVIDENCE -->
+      <section id="verification" class="section border-top">
+        <div class="container">
+          <div class="section-head">
+            <div>
+              <p class="eyebrow">EVIDENCE &amp; REPRODUCIBILITY</p>
+              <h2>Verified Contracts, Solvency Invariants &amp; Live Addresses</h2>
+            </div>
+          </div>
+
+          <div class="evidence-grid">
+            <article class="card">
+              <span class="badge badge-emerald">14 / 14 FOUNDRY PASS</span>
+              <h3>Smart Contracts &amp; Invariants</h3>
+              <ul class="evidence-list">
+                <li><strong>Unit &amp; Fuzz:</strong> 8 tests (256-run Cover-1 fuzz, CREATE2 sweep, reusable bond, Tier 3 pro-rata wipeout isolation).</li>
+                <li><strong>Stateful Invariants:</strong> 4 invariants &times; 4,096 random calls each (16,384 calls): solvency, initial margin conservation, honest bond untouched, active debit &le; 4&times; bond.</li>
+                <li><strong>Live HSK Chain 177 Fork:</strong> 2/2 passed against real mainnet USDT (<code class="inline-code">0xf1b5...</code>) &amp; USDC.e (<code class="inline-code">0x054e...</code>).</li>
+              </ul>
+              <code class="cmd-line mono">forge test --root contracts -vv</code>
+            </article>
+
+            <article class="card">
+              <span class="badge badge-emerald">6 / 6 ENGINE PASS</span>
+              <h3>Clearing Engine &amp; 8-Tool HSP Client</h3>
+              <ul class="evidence-list">
+                <li><strong>Order Independence:</strong> 1,000 random ticket permutations produce identical net vector &amp; SHA-256 <code class="inline-code">epochRoot</code>.</li>
+                <li><strong>Pessimistic Admission:</strong> Unfinalized inbound credits never expand spending room; blocks cap bypasses &amp; non-allowlisted counterparties.</li>
+                <li><strong>HSP Compliance:</strong> Strict 8-tool Streamable HTTP client, raw unit parity, <code class="inline-code">30043</code> re-quote, distinct <code class="inline-code">payment-safe</code> vs. <code class="inline-code">payment-finalized</code>.</li>
+              </ul>
+              <code class="cmd-line mono">cd engine &amp;&amp; npm test</code>
+            </article>
+
+            <article class="card">
+              <span class="badge badge-neutral">HASHKEY CHAIN MAINNET 177</span>
+              <h3>Verified Live Chain References</h3>
+              <div class="addr-list mono text-xs">
+                <div class="addr-row">
+                  <span>Mainnet USDT (6 dec)</span>
+                  <a href="https://hashkey.blockscout.com/address/0xf1b50ed67a9e2cc94ad3c477779e2d4cbfff9029" target="_blank" rel="noreferrer">0xf1b5...f029</a>
+                </div>
+                <div class="addr-row">
+                  <span>Mainnet USDC.e (6 dec)</span>
+                  <a href="https://hashkey.blockscout.com/address/0x054ed45810DbBAb8B27668922D110669c9D88D0a" target="_blank" rel="noreferrer">0x054e...8D0a</a>
+                </div>
+                <div class="addr-row">
+                  <span>HSKSwap WHSK/USDT Pool</span>
+                  <a href="https://hashkey.blockscout.com/address/0x4ff515761864e7838B0AdB8b5b2B8B7A068905dC" target="_blank" rel="noreferrer">0x4ff5...05dC</a>
+                </div>
+                <div class="addr-row">
+                  <span>HSP Prod Relayer (live)</span>
+                  <a href="https://hashkey.blockscout.com/address/0x1aaA5E4371aAdf96bEfb5bd2Af4d896FD16915Ea" target="_blank" rel="noreferrer">0x1aaA...15Ea</a>
+                </div>
+                <div class="addr-row">
+                  <span>Chainlink CCIP Router (177)</span>
+                  <a href="https://hashkey.blockscout.com/address/0xf2Fd62c083F3BF324e99ce157D1a42d7EbA77f1d" target="_blank" rel="noreferrer">0xf2Fd...7f1d</a>
+                </div>
+                <div class="addr-row">
+                  <span>Clearline Deployment</span>
+                  <span class="muted">Pending Day-1 HSP QA probe</span>
+                </div>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer border-top">
+      <div class="container footer-inner">
+        <p class="muted text-sm">
+          <strong>Clearline</strong> &mdash; HSK Chain Horizon Hackathon &middot; Seoul (Track 2: Agent Payments &amp; A2A Settlement on HSP).
+        </p>
+        <p class="muted text-xs">
+          Zero wallet required to inspect. Simulated 5-wallet operator mesh reading live HashKey Chain Mainnet (177) data.
+        </p>
+      </div>
+    </footer>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

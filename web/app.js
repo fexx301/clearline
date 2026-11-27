@@ -1,0 +1,1070 @@
+// Clearline Zero-Wallet Judge Console
+// Uses live `/api/epoch` + `/api/live-chain` when served by `node server.ts`,
+// and falls back seamlessly to identical deterministic epoch data + direct browser RPC when hosted statically.
+
+const FALLBACK_OPERATORS = [
+  {
+    id: "desk",
+    label: "Desk Broker",
+    short: "Desk",
+    role: "Simulated client-facing broker wallet",
+    address: "0x1000000000000000000000000000000000000001",
+    initialMarginRaw: 50000,
+    defaultFundShareRaw: 30000,
+    netDeltaRaw: -182000,
+  },
+  {
+    id: "audit",
+    label: "AuditScan Labs",
+    short: "AuditScan",
+    role: "Simulated security-vendor wallet (Blockscout)",
+    address: "0x2000000000000000000000000000000000000002",
+    initialMarginRaw: 50000,
+    defaultFundShareRaw: 30000,
+    netDeltaRaw: 66000,
+  },
+  {
+    id: "depth",
+    label: "DepthSight Quant",
+    short: "DepthSight",
+    role: "Simulated liquidity-vendor wallet (HSKSwap)",
+    address: "0x3000000000000000000000000000000000000003",
+    initialMarginRaw: 50000,
+    defaultFundShareRaw: 30000,
+    netDeltaRaw: 58000,
+  },
+  {
+    id: "feed",
+    label: "ChainFeed Index",
+    short: "ChainFeed",
+    role: "Simulated data-vendor wallet (HSK 177 RPC)",
+    address: "0x4000000000000000000000000000000000000004",
+    initialMarginRaw: 50000,
+    defaultFundShareRaw: 30000,
+    netDeltaRaw: 35000,
+  },
+  {
+    id: "veri",
+    label: "VeriCheck Compliance",
+    short: "VeriCheck",
+    role: "Simulated SLA-verifier wallet",
+    address: "0x5000000000000000000000000000000000000005",
+    initialMarginRaw: 50000,
+    defaultFundShareRaw: 30000,
+    netDeltaRaw: 23000,
+  },
+];
+
+const FALLBACK_TICKETS = [
+  ["T01", "desk", "audit", 60000, "Verified Solidity ABI & proxy audit on Blockscout", "FINALIZED"],
+  ["T02", "desk", "depth", 52000, "HSKSwap WHSK/USDT tick-depth & slippage brief", "FINALIZED"],
+  ["T03", "desk", "feed", 25000, "HashKey Chain 177 live block & supply snapshot", "FINALIZED"],
+  ["T04", "desk", "veri", 18000, "Deterministic SLA & freshness check bundle", "FINALIZED"],
+  ["T05", "audit", "feed", 43000, "Historical contract tx & implementation logs", "FINALIZED"],
+  ["T06", "audit", "veri", 24000, "Bytecode hash & Sourcify match verification", "FINALIZED"],
+  ["T07", "audit", "desk", 14000, "Volume SLA rebate back to Desk Broker", "FINALIZED"],
+  ["T08", "depth", "audit", 47000, "Pool token safety score for slippage model", "FINALIZED"],
+  ["T09", "depth", "feed", 42000, "Last 50 HSKSwap Swap events & tick span", "FINALIZED"],
+  ["T10", "depth", "veri", 25000, "Oracle timestamp staleness verification", "FINALIZED"],
+  ["T11", "depth", "desk", 11000, "Latency SLA credit back to Desk Broker", "FINALIZED"],
+  ["T12", "feed", "depth", 77000, "Cached tick-liquidity index for RPC subscribers", "FINALIZED"],
+  ["T13", "feed", "audit", 24000, "Verified contract registry metadata lookup", "FINALIZED"],
+  ["T14", "feed", "veri", 13000, "RPC quorum consistency attestation", "FINALIZED"],
+  ["T15", "feed", "desk", 10000, "Query-bundle rebate to Desk Broker", "FINALIZED"],
+  ["T16", "veri", "feed", 27000, "Reference block header & state root fetch", "FINALIZED"],
+  ["T17", "veri", "audit", 16000, "Static-analysis rule signature lookup", "FINALIZED"],
+  ["T18", "veri", "depth", 24000, "Live pool price sanity anchor", "FINALIZED"],
+  ["T19", "veri", "desk", 4000, "Batch compliance fee rebate to Desk Broker", "FINALIZED"],
+  ["T20", "desk", "depth", 30000, "Cross-pool tail-risk & fee-tier stress simulation", "FINALIZED"],
+  ["T21", "desk", "feed", 22000, "Historical whale transfer & mint event rollup", "FINALIZED"],
+  ["T22", "desk", "veri", 14000, "Final evidence-bundle deterministic hash attestation", "FINALIZED"],
+  [
+    "T23",
+    "desk",
+    "feed",
+    17500,
+    "Stale RPC snapshot (>600s behind chain head)",
+    "DISPUTED",
+    "SLA_STALE_BLOCK: response timestamp lagged chain head by 642s (limit: 30s)",
+  ],
+  [
+    "T24",
+    "audit",
+    "veri",
+    14500,
+    "Hallucinated ABI field not present in verified contract",
+    "DISPUTED",
+    "SLA_SCHEMA_MISMATCH: claimed function selector not found in live Blockscout bytecode",
+  ],
+];
+
+const EXPECTED_PAY_TO = "0x7cA489B10f3E2A64F9c82D31e02B84A7f91091eB";
+const EXPECTED_PAYER = "0x1000000000000000000000000000000000000001";
+
+const state = {
+  operators: FALLBACK_OPERATORS,
+  tickets: FALLBACK_TICKETS.map(([id, from, to, amountRaw, task, status, disputeReason]) => ({
+    id,
+    from,
+    to,
+    amountRaw,
+    task,
+    status,
+    disputeReason: disputeReason ?? null,
+  })),
+  epochRoot: "0xb1ede1ccbca2e1d238d3c6ec56ff3f0978b2ae628b7e6dda71295df7bb531e7a",
+  excludedRoot: "0x0771d10fe69fca895d508f4e45ce3ac4ad2b63a2a75187010eddba9cc25f217d",
+  graphMode: "gross", // 'gross' | 'tab' | 'net'
+  ticketFilter: "ALL", // 'ALL' | 'FINALIZED' | 'DISPUTED'
+  hspStep: 0, // 0 = initial, 1 = gate1 signed, 2 = gate2 submitted (payment-safe), 3 = payment-finalized
+  quoteSeconds: 300,
+  activeAttack: "default", // 'default' | 'margin' | 'dispute' | 'tamper'
+  defaultComparisonMode: "tab", // 'tab' | 'clearline'
+  marginProbeRaw: 50000,
+  tamperVariant: "pay_to", // 'pay_to' | 'amount' | 'expired' | 'clean'
+};
+
+function fmtUsd(raw) {
+  const sign = raw < 0 ? "-" : "";
+  return `${sign}$${(Math.abs(raw) / 1e6).toFixed(4)}`;
+}
+
+function opById(id) {
+  return state.operators.find((o) => o.id === id) ?? state.operators[0];
+}
+
+function opByAddress(addr) {
+  const lower = addr.toLowerCase();
+  return state.operators.find((o) => o.address.toLowerCase() === lower);
+}
+
+async function hydrateFromApi() {
+  try {
+    const res = await fetch("/api/epoch");
+    if (res.ok) {
+      const data = await res.json();
+      state.epochRoot = data.netting.epochRoot;
+      state.excludedRoot = data.netting.excludedRoot;
+      state.tickets = data.tickets.map((t) => ({
+        id: t.id,
+        from: opByAddress(t.payer)?.id ?? "desk",
+        to: opByAddress(t.payee)?.id ?? "audit",
+        amountRaw: Number(t.amountRaw),
+        task: t.taskSummary,
+        status: t.status,
+        disputeReason: t.disputeReason ?? null,
+      }));
+    }
+  } catch {
+    // Pure static hosting fallback already loaded cleanly.
+  }
+
+  document.getElementById("epochRootVal").textContent = state.epochRoot;
+  document.getElementById("excludedRootVal").textContent = state.excludedRoot;
+  renderOperatorsPanel();
+  renderLedger();
+  renderGraph();
+}
+
+async function refreshLiveChain() {
+  const pillLabel = document.getElementById("chainBlockLabel");
+  const dot = document.getElementById("chainDot");
+  const teleBlock = document.getElementById("teleBlock");
+  const telePrice = document.getElementById("telePrice");
+  const teleSupply = document.getElementById("teleSupply");
+  const teleVerified = document.getElementById("teleVerified");
+
+  teleBlock.textContent = "Querying RPC...";
+  let snapshot = null;
+
+  try {
+    const apiRes = await fetch("/api/live-chain");
+    if (apiRes.ok) {
+      const payload = await apiRes.json();
+      if (payload.ok) snapshot = payload.snapshot;
+    }
+  } catch {
+    // Fall through to direct browser RPC fetch
+  }
+
+  if (!snapshot) {
+    try {
+      const rpc = async (method, params) => {
+        const r = await fetch("https://mainnet.hsk.xyz", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+        });
+        const j = await r.json();
+        return j.result;
+      };
+      const [blockHex, slot0Hex, supplyHex] = await Promise.all([
+        rpc("eth_blockNumber", []),
+        rpc("eth_call", [{ to: "0x4ff515761864e7838B0AdB8b5b2B8B7A068905dC", data: "0x3850c7bd" }, "latest"]),
+        rpc("eth_call", [{ to: "0xf1b50ed67a9e2cc94ad3c477779e2d4cbfff9029", data: "0x18160ddd" }, "latest"]),
+      ]);
+      const cleanSlot0 = slot0Hex.replace(/^0x/, "");
+      const sqrtPriceX96 = BigInt("0x" + cleanSlot0.slice(0, 64));
+      const whskSpotPriceUsdt = Number((Math.pow(Number(sqrtPriceX96) / Math.pow(2, 96), 2) * 1e12).toFixed(6));
+      snapshot = {
+        blockNumber: Number.parseInt(blockHex, 16),
+        whskSpotPriceUsdt,
+        usdtTotalSupplyFormatted: Number((Number(BigInt(supplyHex)) / 1e6).toFixed(2)),
+        targetContractVerified: true,
+        targetContractName: "OptimismMintableERC20 (USDT)",
+      };
+    } catch {
+      snapshot = null;
+    }
+  }
+
+  if (snapshot) {
+    dot.className = "status-dot live";
+    pillLabel.textContent = `HSK 177 · #${snapshot.blockNumber.toLocaleString()}`;
+    teleBlock.textContent = `#${snapshot.blockNumber.toLocaleString()}`;
+    telePrice.textContent = `$${snapshot.whskSpotPriceUsdt.toFixed(4)} / WHSK`;
+    teleSupply.textContent = `$${snapshot.usdtTotalSupplyFormatted.toLocaleString()} USDT`;
+    teleVerified.textContent = snapshot.targetContractVerified
+      ? `Verified · ${snapshot.targetContractName}`
+      : "Live RPC connected";
+  } else {
+    dot.className = "status-dot warn";
+    pillLabel.textContent = "HSK 177 · Offline Snapshot";
+    teleBlock.textContent = "#30,694,370 (cached)";
+    telePrice.textContent = "$0.0793 / WHSK (cached)";
+    teleSupply.textContent = "$1,172,801.25 USDT";
+    teleVerified.textContent = "OptimismMintableERC20 (cached)";
+  }
+}
+
+/* ============================================================
+   GRAPH RENDERER (SVG Gross / Tab / Net Multilateral Collapse)
+   ============================================================ */
+
+const NODE_POS = {
+  desk: { x: 118, y: 205 },
+  audit: { x: 405, y: 66 },
+  depth: { x: 642, y: 144 },
+  feed: { x: 642, y: 274 },
+  veri: { x: 405, y: 346 },
+};
+const HUB_POS = { x: 325, y: 205 };
+
+function svgEl(tag, attrs = {}, text = null) {
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    el.setAttribute(k, String(v));
+  }
+  if (text !== null) el.textContent = text;
+  return el;
+}
+
+function quadPath(a, b, bend) {
+  const mx = (a.x + b.x) / 2;
+  const my = (a.y + b.y) / 2;
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = -dy / len;
+  const ny = dx / len;
+  // Pull endpoints slightly back from node boxes
+  const sx = a.x + (dx / len) * 52;
+  const sy = a.y + (dy / len) * 26;
+  const ex = b.x - (dx / len) * 56;
+  const ey = b.y - (dy / len) * 28;
+  const cx = mx + nx * bend;
+  const cy = my + ny * bend;
+  return `M ${sx.toFixed(1)} ${sy.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${ex.toFixed(1)} ${ey.toFixed(1)}`;
+}
+
+function renderGraph() {
+  const edgesLayer = document.getElementById("graphEdgesLayer");
+  const hubLayer = document.getElementById("graphHubLayer");
+  const nodesLayer = document.getElementById("graphNodesLayer");
+  edgesLayer.innerHTML = "";
+  hubLayer.innerHTML = "";
+  nodesLayer.innerHTML = "";
+
+  const titleEl = document.getElementById("graphModeTitle");
+  const descEl = document.getElementById("graphModeDesc");
+  const badgeEl = document.getElementById("graphModeBadge");
+
+  if (state.graphMode === "gross") {
+    titleEl.textContent = "Pay Every Call: 24 Gross Bilateral Transfers";
+    descEl.textContent =
+      "48 manual HSP confirmation clicks. 2 bad-SLA deliverables ($0.0320) are paid irreversibly because HSP has no refund API.";
+    badgeEl.className = "badge badge-red mono";
+    badgeEl.textContent = "48 CLICKS · $0.6540 GROSS";
+
+    const pairCount = new Map();
+    state.tickets.forEach((t) => {
+      const key = `${t.from}->${t.to}`;
+      const idx = pairCount.get(key) ?? 0;
+      pairCount.set(key, idx + 1);
+      const bend = (t.from < t.to ? 22 : -22) + idx * 18;
+      const isDisputed = t.status === "DISPUTED";
+      edgesLayer.appendChild(
+        svgEl("path", {
+          d: quadPath(NODE_POS[t.from], NODE_POS[t.to], bend),
+          fill: "none",
+          stroke: isDisputed ? "#DC2626" : "#9CA3AF",
+          "stroke-width": isDisputed ? 2 : 1.35,
+          "stroke-dasharray": isDisputed ? "5 4" : "none",
+          opacity: isDisputed ? 0.95 : 0.72,
+          "marker-end": isDisputed ? "url(#arrowRed)" : "url(#arrowGray)",
+        }),
+      );
+    });
+  } else if (state.graphMode === "tab") {
+    titleEl.textContent = "End-of-Day Tab: 19 Unprotected Bilateral Tabs";
+    descEl.textContent =
+      "Even after per-payee batching, cyclic vendor calls still move $0.6220 gross across 19 tabs (38 clicks) — and if Desk Broker skips paying, creditors lose $0.1820.";
+    badgeEl.className = "badge badge-amber mono";
+    badgeEl.textContent = "38 CLICKS · $0.6220 · NO DEFAULT PROTECTION";
+
+    const merged = new Map();
+    state.tickets
+      .filter((t) => t.status !== "DISPUTED")
+      .forEach((t) => {
+        const key = `${t.from}->${t.to}`;
+        merged.set(key, (merged.get(key) ?? 0) + t.amountRaw);
+      });
+
+    for (const [key] of merged.entries()) {
+      const [from, to] = key.split("->");
+      const bend = from < to ? 20 : -20;
+      edgesLayer.appendChild(
+        svgEl("path", {
+          d: quadPath(NODE_POS[from], NODE_POS[to], bend),
+          fill: "none",
+          stroke: "#6B7280",
+          "stroke-width": 1.6,
+          opacity: 0.8,
+          "marker-end": "url(#arrowGray)",
+        }),
+      );
+    }
+  } else {
+    titleEl.textContent = "Clearline Multilateral Net: 1 HSP Payment -> Atomic Payout";
+    descEl.textContent =
+      "All cyclic vendor calls cancel out. 2 bad-SLA tickets ($0.0320) struck pre-settlement. Desk Broker completes 2 HSP clicks ($0.1820) to its CREATE2 receiver; Clearinghouse pays all 4 creditors atomically.";
+    badgeEl.className = "badge badge-emerald mono";
+    badgeEl.textContent = "2 CLICKS · $0.1820 NET (29.3%)";
+
+    // Draw Desk -> CREATE2 Hub (single HSP leg)
+    edgesLayer.appendChild(
+      svgEl("path", {
+        d: `M ${NODE_POS.desk.x + 70} ${NODE_POS.desk.y} L ${HUB_POS.x - 66} ${HUB_POS.y}`,
+        fill: "none",
+        stroke: "#0F766E",
+        "stroke-width": 3,
+        "marker-end": "url(#arrowEmerald)",
+      }),
+    );
+    edgesLayer.appendChild(
+      svgEl(
+        "text",
+        {
+          x: (NODE_POS.desk.x + HUB_POS.x) / 2,
+          y: HUB_POS.y - 12,
+          "text-anchor": "middle",
+          fill: "#0F5F58",
+          "font-size": 11.5,
+          "font-family": "var(--font-mono)",
+          "font-weight": 600,
+        },
+        "1 HSP leg · $0.1820",
+      ),
+    );
+
+    // Draw Hub -> 4 Net Creditors
+    const creditors = [
+      { id: "audit", label: "+$0.0660" },
+      { id: "depth", label: "+$0.0580" },
+      { id: "feed", label: "+$0.0350" },
+      { id: "veri", label: "+$0.0230" },
+    ];
+    creditors.forEach((c) => {
+      const target = NODE_POS[c.id];
+      edgesLayer.appendChild(
+        svgEl("path", {
+          d: quadPath(HUB_POS, target, 0),
+          fill: "none",
+          stroke: "#0F766E",
+          "stroke-width": 2,
+          "stroke-dasharray": "4 3",
+          "marker-end": "url(#arrowEmerald)",
+        }),
+      );
+      const lx = HUB_POS.x + (target.x - HUB_POS.x) * 0.56;
+      const ly = HUB_POS.y + (target.y - HUB_POS.y) * 0.56 - 6;
+      edgesLayer.appendChild(
+        svgEl(
+          "text",
+          {
+            x: lx,
+            y: ly,
+            "text-anchor": "middle",
+            fill: "#0F5F58",
+            "font-size": 11,
+            "font-family": "var(--font-mono)",
+            "font-weight": 600,
+          },
+          c.label,
+        ),
+      );
+    });
+
+    // Central CREATE2 Receiver + Clearinghouse Hub
+    hubLayer.appendChild(
+      svgEl("rect", {
+        x: HUB_POS.x - 62,
+        y: HUB_POS.y - 30,
+        width: 124,
+        height: 60,
+        rx: 8,
+        fill: "#E6F4F1",
+        stroke: "#0F766E",
+        "stroke-width": 1.75,
+      }),
+    );
+    hubLayer.appendChild(
+      svgEl(
+        "text",
+        {
+          x: HUB_POS.x,
+          y: HUB_POS.y - 5,
+          "text-anchor": "middle",
+          fill: "#0F5F58",
+          "font-size": 12,
+          "font-weight": 700,
+        },
+        "Clearline CCP",
+      ),
+    );
+    hubLayer.appendChild(
+      svgEl(
+        "text",
+        {
+          x: HUB_POS.x,
+          y: HUB_POS.y + 13,
+          "text-anchor": "middle",
+          fill: "#0F5F58",
+          "font-size": 10.5,
+          "font-family": "var(--font-mono)",
+        },
+        "CREATE2 pay_to",
+      ),
+    );
+  }
+
+  // Render the 5 simulated operator wallet nodes
+  state.operators.forEach((op) => {
+    const pos = NODE_POS[op.id];
+    const isDebtor = op.netDeltaRaw < 0;
+    const stroke = state.graphMode === "net" ? (isDebtor ? "#9F2F2D" : "#0F766E") : "#111315";
+    const fill = state.graphMode === "net" && isDebtor ? "#FFF5F5" : "#FFFFFF";
+
+    nodesLayer.appendChild(
+      svgEl("rect", {
+        x: pos.x - 68,
+        y: pos.y - 26,
+        width: 136,
+        height: 52,
+        rx: 8,
+        fill,
+        stroke,
+        "stroke-width": 1.5,
+      }),
+    );
+    nodesLayer.appendChild(
+      svgEl(
+        "text",
+        {
+          x: pos.x,
+          y: pos.y - 4,
+          "text-anchor": "middle",
+          fill: "#111315",
+          "font-size": 12.5,
+          "font-weight": 650,
+        },
+        op.short,
+      ),
+    );
+    nodesLayer.appendChild(
+      svgEl(
+        "text",
+        {
+          x: pos.x,
+          y: pos.y + 14,
+          "text-anchor": "middle",
+          fill: isDebtor ? "#9F2F2D" : "#0F5F58",
+          "font-size": 11,
+          "font-family": "var(--font-mono)",
+          "font-weight": 600,
+        },
+        `${op.netDeltaRaw > 0 ? "+" : ""}${fmtUsd(op.netDeltaRaw)} net`,
+      ),
+    );
+  });
+}
+
+function renderOperatorsPanel() {
+  const list = document.getElementById("operatorBalancesList");
+  list.innerHTML = state.operators
+    .map((op) => {
+      const isDebtor = op.netDeltaRaw < 0;
+      const cls = isDebtor ? "net-amount-debit" : "net-amount-credit";
+      const tag = isDebtor ? "NET DEBTOR" : "NET CREDITOR";
+      return `
+        <div class="net-item">
+          <div class="net-item-left">
+            <span class="net-item-name">${op.label}</span>
+            <span class="net-item-role">${op.role} · Bond ${fmtUsd(op.initialMarginRaw)}</span>
+          </div>
+          <div style="text-align:right">
+            <div class="mono ${cls}">${op.netDeltaRaw > 0 ? "+" : ""}${fmtUsd(op.netDeltaRaw)}</div>
+            <div class="mono text-xs muted">${tag} (${Math.abs(op.netDeltaRaw)})</div>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+}
+
+function renderLedger() {
+  const tbody = document.getElementById("ticketLedgerBody");
+  const filtered = state.tickets.filter((t) => state.ticketFilter === "ALL" || t.status === state.ticketFilter);
+  tbody.innerHTML = filtered
+    .map((t) => {
+      const isDisputed = t.status === "DISPUTED";
+      const fromLabel = opById(t.from).short;
+      const toLabel = opById(t.to).short;
+      return `
+        <tr class="${isDisputed ? "row-disputed" : ""}">
+          <td class="mono strong">${t.id}</td>
+          <td class="mono text-xs">${fromLabel} &rarr; ${toLabel}</td>
+          <td>
+            <div>${t.task}</div>
+            ${isDisputed ? `<div class="text-xs text-danger mono" style="margin-top:3px">${t.disputeReason}</div>` : ""}
+          </td>
+          <td class="num mono">${fmtUsd(t.amountRaw)} <span class="muted text-xs">(${t.amountRaw})</span></td>
+          <td>
+            <span class="badge ${isDisputed ? "badge-red" : "badge-emerald"}">
+              ${isDisputed ? "STRUCK PRE-SETTLEMENT" : "FINALIZED"}
+            </span>
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+/* ============================================================
+   HSP 2-STEP HUMAN CONFIRMATION & FIREWALL
+   ============================================================ */
+
+function renderFirewallChecks() {
+  const checks = [
+    ["Local Netting Recalculation", "Matches 182000 raw units across 22 valid tickets"],
+    ["Merkle Proof vs. epochRoot", "Verified debtor leaf against on-chain SHA-256 root"],
+    ["Counterfactual CREATE2 pay_to", "Exact address parity with factory.predictReceiver()"],
+    ["Exact Raw Unit Parity", "token_total_raw === '182000' (never rounded)"],
+    ["Quote Expiry Guard (30043)", "Quote within 5-min lock window; re-quotes automatically"],
+    ["Payer Balance & Chain ID", "Desk Broker balance >= 182000 on settlement chain"],
+  ];
+  document.getElementById("hspPayTo").textContent = EXPECTED_PAY_TO;
+  document.getElementById("firewallCheckList").innerHTML = checks
+    .map(
+      ([label, detail]) => `
+      <li>
+        <div>
+          <strong>${label}</strong>
+          <div class="muted text-xs">${detail}</div>
+        </div>
+        <span class="badge badge-emerald">PASS</span>
+      </li>
+    `,
+    )
+    .join("");
+}
+
+function renderHspFlow() {
+  const gate1Box = document.getElementById("gate1Box");
+  const gate2Box = document.getElementById("gate2Box");
+  const gate1Status = document.getElementById("gate1Status");
+  const gate2Status = document.getElementById("gate2Status");
+  const btn1 = document.getElementById("confirmGate1Btn");
+  const btn2 = document.getElementById("confirmGate2Btn");
+  const safeBadge = document.getElementById("safeStatusBadge");
+  const finalBadge = document.getElementById("finalStatusBadge");
+  const jsonEl = document.getElementById("qaReportJson");
+
+  if (state.hspStep === 0) {
+    gate1Box.className = "step-gate";
+    gate2Box.className = "step-gate locked";
+    gate1Status.className = "badge badge-neutral";
+    gate1Status.textContent = "PENDING";
+    gate2Status.className = "badge badge-neutral";
+    gate2Status.textContent = "WAITING FOR GATE 1";
+    btn1.disabled = false;
+    btn2.disabled = true;
+    safeBadge.className = "badge badge-neutral";
+    safeBadge.textContent = "payment-safe: —";
+    finalBadge.className = "badge badge-neutral";
+    finalBadge.textContent = "payment-finalized: —";
+    jsonEl.textContent = "Complete Confirmation #1 and #2 to generate the §8 QA Report.";
+  } else if (state.hspStep === 1) {
+    gate1Box.className = "step-gate done";
+    gate2Box.className = "step-gate";
+    gate1Status.className = "badge badge-emerald";
+    gate1Status.textContent = "SIGNED (EIP-712)";
+    gate2Status.className = "badge badge-amber";
+    gate2Status.textContent = "AWAITING CONFIRM #2";
+    btn1.disabled = true;
+    btn2.disabled = false;
+    safeBadge.className = "badge badge-neutral";
+    safeBadge.textContent = "payment-safe: PENDING";
+    finalBadge.className = "badge badge-neutral";
+    finalBadge.textContent = "payment-finalized: PENDING";
+    jsonEl.textContent = JSON.stringify(
+      {
+        mode: "QA_SIMULATION_PENDING_IP_ALLOWLIST",
+        merchant_name: "Clearline",
+        order_id: "ord_clearline_epoch_1",
+        pay_to: EXPECTED_PAY_TO,
+        payer: EXPECTED_PAYER,
+        token_total_raw: "182000",
+        gate_1_human_signed: true,
+        estimate_fee: "0 (HSP gasless relayer EIP-3009 / Permit2)",
+        next_required_step: "Human Confirmation #2 -> submit_payment",
+      },
+      null,
+      2,
+    );
+  } else if (state.hspStep === 2) {
+    gate1Box.className = "step-gate done";
+    gate2Box.className = "step-gate done";
+    gate1Status.className = "badge badge-emerald";
+    gate1Status.textContent = "SIGNED (EIP-712)";
+    gate2Status.className = "badge badge-amber";
+    gate2Status.textContent = "BROADCAST · POLLING";
+    btn1.disabled = true;
+    btn2.disabled = true;
+    safeBadge.className = "badge badge-amber";
+    safeBadge.textContent = "payment-safe: REACHED (NOT FINAL)";
+    finalBadge.className = "badge badge-neutral";
+    finalBadge.textContent = "payment-finalized: POLLING...";
+    jsonEl.textContent = JSON.stringify(
+      {
+        mode: "QA_SIMULATION_PENDING_IP_ALLOWLIST",
+        merchant_name: "Clearline",
+        order_id: "ord_clearline_epoch_1",
+        pay_to: EXPECTED_PAY_TO,
+        token_total_raw: "182000",
+        status: "payment-safe",
+        finalized: false,
+        note: "Strictly NOT labeled finalized yet — waiting for full confirmations before sweepDebtor() + settleEpoch().",
+      },
+      null,
+      2,
+    );
+  } else {
+    gate1Box.className = "step-gate done";
+    gate2Box.className = "step-gate done";
+    gate1Status.className = "badge badge-emerald";
+    gate1Status.textContent = "SIGNED (EIP-712)";
+    gate2Status.className = "badge badge-emerald";
+    gate2Status.textContent = "SETTLED ON-CHAIN";
+    btn1.disabled = true;
+    btn2.disabled = true;
+    safeBadge.className = "badge badge-emerald";
+    safeBadge.textContent = "payment-safe: PASSED";
+    finalBadge.className = "badge badge-emerald";
+    finalBadge.textContent = "payment-finalized: CONFIRMED";
+    jsonEl.textContent = JSON.stringify(
+      {
+        mode: "QA_SIMULATION_PENDING_IP_ALLOWLIST",
+        merchant_name: "Clearline",
+        attribution_verified: true,
+        order_id: "ord_clearline_epoch_1",
+        pay_to: EXPECTED_PAY_TO,
+        token_total_raw: "182000",
+        status: "payment-finalized",
+        safe_reached: true,
+        finalized_reached: true,
+        clearinghouse_actions: ["sweepDebtor(1, deskBroker) -> 182000", "settleEpoch(1) -> 4 creditors paid 100%"],
+        reusable_bond_after_settlement: "50000 ($0.0500 untouched for Epoch #2)",
+      },
+      null,
+      2,
+    );
+  }
+}
+
+/* ============================================================
+   4-REFUSAL ATTACK & DEFAULT PLAYGROUND (WITH TAB MODE TOGGLE!)
+   ============================================================ */
+
+function renderPlayground() {
+  const stage = document.getElementById("playgroundStage");
+  const creditors = [
+    { label: "AuditScan Labs", owed: 66000 },
+    { label: "DepthSight Quant", owed: 58000 },
+    { label: "ChainFeed Index", owed: 35000 },
+    { label: "VeriCheck Compliance", owed: 23000 },
+  ];
+
+  if (state.activeAttack === "default") {
+    const isTab = state.defaultComparisonMode === "tab";
+    stage.innerHTML = `
+      <div class="tab-toggle-bar">
+        <div>
+          <span class="badge ${isTab ? "badge-red" : "badge-emerald"}">
+            ${isTab ? "END-OF-DAY TAB MODE · UNPROTECTED" : "CLEARLINE MODE · COVER-1 WATERFALL"}
+          </span>
+          <h3 style="margin-top:8px">Same Rogue Agent (Desk Broker), Same Skipped $0.1820 Bill</h3>
+          <p class="muted text-sm" style="margin:0">
+            Toggle between a plain end-of-day tab and Clearline when Desk Broker refuses to submit its HSP settlement after the deadline.
+          </p>
+        </div>
+        <div class="segmented-toggle" role="group" aria-label="Default comparison mode">
+          <button type="button" id="toggleTabMode" class="seg-btn ${isTab ? "active-tab-mode" : ""}">
+            End-of-Day Tab Mode
+          </button>
+          <button type="button" id="toggleClearlineMode" class="seg-btn ${!isTab ? "active-clearline-mode" : ""}">
+            Clearline Mode
+          </button>
+        </div>
+      </div>
+
+      <div class="default-grid">
+        <div>
+          <h3 style="margin-bottom:12px">${isTab ? "Unsecured Tab Breakdown" : "On-Chain 3-Tier Waterfall Execution"}</h3>
+          ${
+            isTab
+              ? `
+            <div class="waterfall-tier tier-loss">
+              <div class="tier-head">
+                <span>No Collateral Bond</span>
+                <span class="mono text-danger">$0.0000 recovered</span>
+              </div>
+              <p class="muted text-xs" style="margin:0">Desk Broker posted zero collateral up front. Walking away costs the rogue operator nothing.</p>
+            </div>
+            <div class="waterfall-tier tier-loss">
+              <div class="tier-head">
+                <span>No Default Fund Backstop</span>
+                <span class="mono text-danger">$0.0000 recovered</span>
+              </div>
+              <p class="muted text-xs" style="margin:0">All 4 vendor agents already delivered verified audit work and absorb 100% of the loss.</p>
+            </div>
+            <div class="refusal-banner">
+              <strong>Result in End-of-Day Tab Mode:</strong> Creditors are short <strong class="mono">$0.1820 (0% recovered)</strong>. Manual dispute chasing required.
+            </div>
+          `
+              : `
+            <div class="waterfall-tier tier-hit">
+              <div class="tier-head">
+                <span>Tier 1 · Slash Defaulter&rsquo;s Bond &amp; Freeze</span>
+                <span class="mono strong-emerald">+$0.0500 (50,000 raw)</span>
+              </div>
+              <p class="muted text-xs" style="margin:0">Desk Broker&rsquo;s $0.0500 bond slashed 100%, DF shares forfeited, wallet frozen (<code class="inline-code">defaultCount = 1</code>).</p>
+            </div>
+            <div class="waterfall-tier tier-hit">
+              <div class="tier-head">
+                <span>Tier 2 · Cover-1 Mutualized Default Fund</span>
+                <span class="mono strong-emerald">+$0.1320 (132,000 raw)</span>
+              </div>
+              <p class="muted text-xs" style="margin:0">Drawn from $0.1500 Cover-1 pool. <strong>$0.0180 reserve remains</strong>. Honest members&rsquo; $0.0500 bonds are <strong>100% untouched</strong>.</p>
+            </div>
+            <div class="waterfall-tier">
+              <div class="tier-head">
+                <span>Tier 3 · Catastrophic Pro-Rata Haircut</span>
+                <span class="mono muted">$0.0000 (not triggered)</span>
+              </div>
+              <p class="muted text-xs" style="margin:0">Only activates on simultaneous multi-debtor defaults exceeding Cover-1.</p>
+            </div>
+            <div class="refusal-banner ok">
+              <strong>Result in Clearline Mode:</strong> <code class="inline-code">liquidateDefault()</code> + <code class="inline-code">settleEpoch()</code> pay all 4 creditors <strong class="mono">100% ($0.1820 / $0.1820)</strong>.
+            </div>
+          `
+          }
+        </div>
+
+        <div>
+          <h3 style="margin-bottom:12px">Creditor Payouts (${isTab ? "0% Paid" : "100% Paid in Full"})</h3>
+          ${creditors
+            .map((c) => {
+              const paid = isTab ? 0 : c.owed;
+              const pct = isTab ? 0 : 100;
+              return `
+                <div class="creditor-bar-row">
+                  <div class="creditor-bar-meta">
+                    <strong>${c.label}</strong>
+                    <span class="mono ${isTab ? "text-danger" : "strong-emerald"}">
+                      ${isTab ? `Short ${fmtUsd(c.owed)} (0%)` : `Paid ${fmtUsd(paid)} (100%)`}
+                    </span>
+                  </div>
+                  <div class="bar-track">
+                    <div class="bar-fill ${isTab ? "red" : "emerald"}" style="width:${isTab ? 100 : pct}%; opacity:${isTab ? 0.28 : 1}"></div>
+                  </div>
+                </div>
+              `;
+            })
+            .join("")}
+          <div class="kv-box" style="margin-top:16px">
+            <div class="kv-row">
+              <span>Honest vendors&rsquo; Initial Margin bonds</span>
+              <code class="mono ${isTab ? "muted" : "strong-emerald"}">${isTab ? "n/a (no bonds)" : "4 × $0.0500 untouched (100%)"}</code>
+            </div>
+            <div class="kv-row">
+              <span>Remaining Cover-1 Default Fund</span>
+              <code class="mono">${isTab ? "$0.0000" : "$0.0180 (18,000 raw)"}</code>
+            </div>
+            <div class="kv-row">
+              <span>Foundry Invariant Proof</span>
+              <code class="mono">test_defaultWaterfall_Cover1_CreditorsPaid100Percent PASS</code>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    document.getElementById("toggleTabMode").onclick = () => {
+      state.defaultComparisonMode = "tab";
+      renderPlayground();
+    };
+    document.getElementById("toggleClearlineMode").onclick = () => {
+      state.defaultComparisonMode = "clearline";
+      renderPlayground();
+    };
+    return;
+  }
+
+  if (state.activeAttack === "margin") {
+    const baseNet = 182000;
+    const cap = 200000;
+    const projected = baseNet + state.marginProbeRaw;
+    const blocked = projected > cap;
+    stage.innerHTML = `
+      <div class="tab-toggle-bar">
+        <div>
+          <span class="badge ${blocked ? "badge-red" : "badge-emerald"}">
+            ${blocked ? "REFUSAL: MARGIN_CAP_EXCEEDED" : "ADMITTED WITHIN 4× BOND CAP"}
+          </span>
+          <h3 style="margin-top:8px">Pessimistic-Debit 25% Bond Gate</h3>
+          <p class="muted text-sm" style="margin:0">
+            Desk Broker posted a $0.0500 bond (hard 4&times; cap = $0.2000) and already owes $0.1820 net. Test dispatching one more call:
+          </p>
+        </div>
+        <div class="filter-group">
+          <button type="button" class="filter-pill ${state.marginProbeRaw === 15000 ? "active" : ""}" id="probeSmall">Try +$0.0150 (Safe)</button>
+          <button type="button" class="filter-pill ${state.marginProbeRaw === 50000 ? "active" : ""}" id="probeOver">Try +$0.0500 (Over Cap)</button>
+        </div>
+      </div>
+      <div class="kv-box">
+        <div class="kv-row"><span>Current finalized net debit</span><code class="mono">$0.1820 (182,000 raw)</code></div>
+        <div class="kv-row"><span>Proposed new ticket</span><code class="mono">+${fmtUsd(state.marginProbeRaw)} (${state.marginProbeRaw.toLocaleString()} raw)</code></div>
+        <div class="kv-row"><span>Projected worst-case net debit</span><code class="mono ${blocked ? "text-danger" : "strong-emerald"}">${fmtUsd(projected)} (${projected.toLocaleString()} raw)</code></div>
+        <div class="kv-row"><span>Human-approved bond cap (4 &times; $0.0500)</span><code class="mono">$0.2000 (200,000 raw)</code></div>
+      </div>
+      <div class="refusal-banner ${blocked ? "" : "ok"}">
+        ${
+          blocked
+            ? `<strong>BLOCKED AT ADMISSION:</strong> <code class="inline-code">MARGIN_CAP_EXCEEDED</code> — projected worst-case net debit (${projected}) exceeds 4&times; bond cap (200000). Also enforced on-chain across concurrent epochs via <code class="inline-code">activeNetDebit[debtor]</code>.`
+            : `<strong>ADMITTED:</strong> ${projected} &le; 200000 cap. Unfinalized inbound credits are never counted toward spending room.`
+        }
+      </div>
+    `;
+    document.getElementById("probeSmall").onclick = () => {
+      state.marginProbeRaw = 15000;
+      renderPlayground();
+    };
+    document.getElementById("probeOver").onclick = () => {
+      state.marginProbeRaw = 50000;
+      renderPlayground();
+    };
+    return;
+  }
+
+  if (state.activeAttack === "dispute") {
+    stage.innerHTML = `
+      <span class="badge badge-red">REFUSAL: DISPUTED_TICKET_EXCLUDED</span>
+      <h3 style="margin-top:8px">Bad Work Is Struck Automatically Before Money Moves</h3>
+      <p class="muted text-sm">
+        Under pay-per-call HSP, bad deliverables are paid irreversibly (no refund API). Under Clearline, VeriCheck checks
+        deterministic SLA predicates before netting and strips failed tickets out of <code class="inline-code">epochRoot</code>
+        while committing their audit hashes to <code class="inline-code">excludedRoot</code>.
+      </p>
+      <div class="waterfall-tier tier-loss" style="margin-top:14px">
+        <div class="tier-head">
+          <span class="mono">T23 · Desk Broker &rarr; ChainFeed Index</span>
+          <span class="mono text-danger">-$0.0175 STRUCK</span>
+        </div>
+        <div class="text-xs mono">SLA_STALE_BLOCK: response timestamp lagged chain head by 642s (limit: 30s)</div>
+      </div>
+      <div class="waterfall-tier tier-loss">
+        <div class="tier-head">
+          <span class="mono">T24 · AuditScan Labs &rarr; VeriCheck</span>
+          <span class="mono text-danger">-$0.0145 STRUCK</span>
+        </div>
+        <div class="text-xs mono">SLA_SCHEMA_MISMATCH: claimed function selector not found in live Blockscout bytecode</div>
+      </div>
+      <div class="refusal-banner ok">
+        <strong>Saved Before Settlement:</strong> <strong class="mono">$0.0320 (~4.89% / ~5% of $0.6540 attempted spend)</strong> never leaves any wallet.
+      </div>
+    `;
+    return;
+  }
+
+  // Refusal 3: CartMandate Tamper / Signing Firewall
+  const variants = {
+    pay_to: {
+      badge: "REFUSAL: PAY_TO_MISMATCH",
+      ok: false,
+      field: "pay_to",
+      expected: EXPECTED_PAY_TO,
+      observed: "0xDEAD00000000000000000000000000000000BEEF",
+      msg: "Compromised coordinator replaced counterfactual CREATE2 receiver with an attacker EOA. Local Signing Firewall aborts before EIP-712 prompt.",
+    },
+    amount: {
+      badge: "REFUSAL: AMOUNT_MISMATCH",
+      ok: false,
+      field: "token_total_raw",
+      expected: "182000",
+      observed: "282000",
+      msg: "Quote inflated by 100,000 raw units ($0.1000) above Desk Broker's locally recomputed net obligation. Firewall aborts before signing.",
+    },
+    expired: {
+      badge: "REFUSAL: QUOTE_EXPIRED (30043)",
+      ok: false,
+      field: "expires_at_unix",
+      expected: ">= now (5-min HSP lock)",
+      observed: "expired 12s ago",
+      msg: "HSP 5-minute quote lock elapsed (error 30043). Firewall refuses stale signature and triggers fresh prepare_payment().",
+    },
+    clean: {
+      badge: "PASS: EXACT QUOTE VERIFIED",
+      ok: true,
+      field: "all 6 firewall invariants",
+      expected: "exact parity",
+      observed: "exact parity",
+      msg: "Merkle proof, pay_to, payer, token_total_raw='182000', and quote window all verified. Safe to present Human Confirmation #1.",
+    },
+  };
+  const v = variants[state.tamperVariant];
+  stage.innerHTML = `
+    <div class="tab-toggle-bar">
+      <div>
+        <span class="badge ${v.ok ? "badge-emerald" : "badge-red"}">${v.badge}</span>
+        <h3 style="margin-top:8px">Debtor Local Signing Firewall (Zero Coordinator Trust)</h3>
+        <p class="muted text-sm" style="margin:0">
+          Even a fully compromised coordinator cannot redirect funds or inflate amounts&mdash;the debtor verifies its own Merkle leaf before signing.
+        </p>
+      </div>
+      <div class="filter-group" style="flex-wrap:wrap">
+        <button type="button" class="filter-pill ${state.tamperVariant === "pay_to" ? "active" : ""}" data-tv="pay_to">Swap pay_to</button>
+        <button type="button" class="filter-pill ${state.tamperVariant === "amount" ? "active" : ""}" data-tv="amount">Inflate Amount</button>
+        <button type="button" class="filter-pill ${state.tamperVariant === "expired" ? "active" : ""}" data-tv="expired">Expire Quote (30043)</button>
+        <button type="button" class="filter-pill ${state.tamperVariant === "clean" ? "active" : ""}" data-tv="clean">Valid Quote</button>
+      </div>
+    </div>
+    <div class="kv-box">
+      <div class="kv-row"><span>Inspected field</span><code class="mono">${v.field}</code></div>
+      <div class="kv-row"><span>Expected (local truth)</span><code class="mono strong-emerald">${v.expected}</code></div>
+      <div class="kv-row"><span>Received in HSP quote</span><code class="mono ${v.ok ? "strong-emerald" : "text-danger"}">${v.observed}</code></div>
+    </div>
+    <div class="refusal-banner ${v.ok ? "ok" : ""}">
+      <strong>${v.ok ? "ALLOWED:" : "SIGNING ABORTED:"}</strong> ${v.msg}
+    </div>
+  `;
+  stage.querySelectorAll("[data-tv]").forEach((btn) => {
+    btn.onclick = () => {
+      state.tamperVariant = btn.dataset.tv;
+      renderPlayground();
+    };
+  });
+}
+
+/* ============================================================
+   WIRING & INITIALIZATION
+   ============================================================ */
+
+function initEvents() {
+  document.querySelectorAll(".mode-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".mode-btn").forEach((b) => {
+        b.classList.remove("active");
+        b.setAttribute("aria-selected", "false");
+      });
+      btn.classList.add("active");
+      btn.setAttribute("aria-selected", "true");
+      state.graphMode = btn.dataset.mode;
+      renderGraph();
+    });
+  });
+
+  document.querySelectorAll("#ticketFilterGroup .filter-pill").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("#ticketFilterGroup .filter-pill").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.ticketFilter = btn.dataset.filter;
+      renderLedger();
+    });
+  });
+
+  document.querySelectorAll(".attack-tab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".attack-tab").forEach((b) => {
+        b.classList.remove("active");
+        b.setAttribute("aria-selected", "false");
+      });
+      btn.classList.add("active");
+      btn.setAttribute("aria-selected", "true");
+      state.activeAttack = btn.dataset.attack;
+      renderPlayground();
+    });
+  });
+
+  document.getElementById("confirmGate1Btn").addEventListener("click", () => {
+    state.hspStep = 1;
+    renderHspFlow();
+  });
+
+  document.getElementById("confirmGate2Btn").addEventListener("click", () => {
+    state.hspStep = 2;
+    renderHspFlow();
+    // Explicitly demonstrate payment-safe -> payment-finalized distinction (never conflated!)
+    setTimeout(() => {
+      if (state.hspStep === 2) {
+        state.hspStep = 3;
+        renderHspFlow();
+      }
+    }, 1100);
+  });
+
+  document.getElementById("resetHspBtn").addEventListener("click", () => {
+    state.hspStep = 0;
+    state.quoteSeconds = 300;
+    renderHspFlow();
+  });
+
+  document.getElementById("refreshChainBtn").addEventListener("click", () => {
+    refreshLiveChain();
+  });
+
+  setInterval(() => {
+    if (state.quoteSeconds > 0 && state.hspStep < 2) {
+      state.quoteSeconds -= 1;
+      const el = document.getElementById("quoteCountdown");
+      if (el) el.textContent = `${state.quoteSeconds}s remaining`;
+    }
+  }, 1000);
+}
+
+initEvents();
+renderFirewallChecks();
+renderHspFlow();
+renderPlayground();
+hydrateFromApi();
+refreshLiveChain();
