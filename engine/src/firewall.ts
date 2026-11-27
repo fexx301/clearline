@@ -1,6 +1,7 @@
-import { verifyMerkleProof } from "./canonical.ts";
-import { hashNetLegLeaf } from "./netting.ts";
+import { hashCanonical, verifyMerkleProof } from "./canonical.ts";
+import { computeMultilateralNetting, hashNetLegLeaf } from "./netting.ts";
 import type {
+  AdmissionReceipt,
   HexAddress,
   HexHash,
   HspPreparePaymentReply,
@@ -191,6 +192,107 @@ export function verifyBeforeHspSigning(
     data: {
       verifiedNetDebitRaw: localNetDebit,
       verifiedTokenTotalRaw: tokenTotalRaw,
+    },
+  };
+}
+
+/**
+ * Anti-Omission Completeness Verifier (run by BOTH debtors AND creditors before signing/accepting an epoch).
+ * Every operator retains the coordinator-issued `AdmissionReceipt` for every ticket they sent or received.
+ * Before accepting the coordinator's published epoch bundle, each operator independently checks:
+ * 1. Recomputing canonical netting over `publishedTickets` reproduces the EXACT on-chain `epochRoot` & `excludedRoot`.
+ * 2. Every `AdmissionReceipt` held by this participant is accounted for in `publishedTickets` with matching
+ *    canonical `ticketHash` — either included in the finalized balance calculation OR carrying a deterministic
+ *    SLA dispute reason inside `excludedRoot`.
+ * If the coordinator silently drops even one accepted ticket (e.g. omitting a valid invoice owed to a creditor),
+ * this verifier returns `TICKET_OMITTED_FROM_EPOCH` with the exact receipt evidence.
+ */
+export function verifyEpochCompleteness(params: {
+  epochId: number;
+  participantAddress: HexAddress;
+  heldReceipts: AdmissionReceipt[];
+  publishedTickets: ObligationTicket[];
+  committedEpochRoot: HexHash;
+  committedExcludedRoot: HexHash;
+}): Verdict<{ verifiedReceiptsCount: number; validIncludedCount: number; disputedAccountedCount: number }> {
+  const { result } = computeMultilateralNetting(params.epochId, params.publishedTickets);
+  if (
+    result.epochRoot.toLowerCase() !== params.committedEpochRoot.toLowerCase() ||
+    result.excludedRoot.toLowerCase() !== params.committedExcludedRoot.toLowerCase()
+  ) {
+    return {
+      ok: false,
+      code: "MERKLE_PROOF_MISMATCH",
+      reason: "Published ticket bundle does not reproduce the on-chain committed epochRoot / excludedRoot",
+      details: {
+        computedEpochRoot: result.epochRoot,
+        committedEpochRoot: params.committedEpochRoot,
+        computedExcludedRoot: result.excludedRoot,
+        committedExcludedRoot: params.committedExcludedRoot,
+      },
+    };
+  }
+
+  const byId = new Map(params.publishedTickets.map((t) => [t.id, t]));
+  let validIncludedCount = 0;
+  let disputedAccountedCount = 0;
+
+  for (const r of params.heldReceipts) {
+    if (r.epochId !== params.epochId) continue;
+    const found = byId.get(r.ticketId);
+    if (!found) {
+      return {
+        ok: false,
+        code: "TICKET_OMITTED_FROM_EPOCH",
+        reason: `Accepted ticket ${r.ticketId} (receiptSeq #${r.receiptSeq}) was silently omitted from epoch #${params.epochId}`,
+        details: {
+          participant: params.participantAddress,
+          missingTicketId: r.ticketId,
+          receiptSeq: r.receiptSeq,
+          expectedTicketHash: r.ticketHash,
+          chainedReceiptHash: r.chainedReceiptHash,
+        },
+      };
+    }
+
+    const foundHash = hashCanonical({
+      id: found.id,
+      epochId: found.epochId,
+      payer: found.payer.toLowerCase(),
+      payee: found.payee.toLowerCase(),
+      amountRaw: found.amountRaw.toString(),
+      nonce: found.nonce,
+      slaHash: found.slaHash.toLowerCase(),
+    });
+    if (foundHash.toLowerCase() !== r.ticketHash.toLowerCase()) {
+      return {
+        ok: false,
+        code: "TICKET_OMITTED_FROM_EPOCH",
+        reason: `Ticket ${r.ticketId} in published bundle was altered relative to AdmissionReceipt #${r.receiptSeq}`,
+        details: { ticketId: r.ticketId, expectedHash: r.ticketHash, foundHash },
+      };
+    }
+
+    if (found.status === "DISPUTED") {
+      if (!found.disputeReason) {
+        return {
+          ok: false,
+          code: "TICKET_OMITTED_FROM_EPOCH",
+          reason: `Ticket ${r.ticketId} was excluded without a verifiable SLA dispute reason`,
+        };
+      }
+      disputedAccountedCount += 1;
+    } else {
+      validIncludedCount += 1;
+    }
+  }
+
+  return {
+    ok: true,
+    data: {
+      verifiedReceiptsCount: validIncludedCount + disputedAccountedCount,
+      validIncludedCount,
+      disputedAccountedCount,
     },
   };
 }

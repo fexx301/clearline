@@ -64,17 +64,40 @@ export interface NettingResult {
   excludedRoot: HexHash;
   /** Percentage of valid gross settled net (e.g. 29.26) */
   netToValidGrossPct: number;
+  /** Settlement volume reduction from valid gross to net (e.g. 70.74 for $0.622 -> $0.182) */
+  settlementVolumeReductionPct: number;
   /** Percentage of attempted spend struck before settlement (e.g. 4.89) */
   disputedSpendPct: number;
+  /** Apple-to-apple approval clicks for the verified valid jobs (22 valid * 2 = 44) */
+  verifiedGrossConfirmationClicks: number;
+  /** Raw approval clicks if all attempted jobs were paid unverified (24 * 2 = 48) */
   grossConfirmationClicks: number;
   clearlineConfirmationClicks: number;
 }
 
+/** Coordinator-issued sequential admission receipt held by both payer and payee for anti-omission verification. */
+export interface AdmissionReceipt {
+  receiptSeq: number;
+  debtorSeq: number;
+  epochId: number;
+  ticketId: string;
+  payer: HexAddress;
+  payee: HexAddress;
+  amountRaw: bigint;
+  ticketHash: HexHash;
+  /** Hash chain committing order of all accepted tickets: sha256(prev || ticketHash) */
+  chainedReceiptHash: HexHash;
+  issuedAtUnix: number;
+}
+
 export type RefusalCode =
   | "MARGIN_CAP_EXCEEDED"
+  | "COVER1_POOL_UNDERFUNDED"
+  | "CONCURRENT_CAPACITY_CONFLICT"
   | "COUNTERPARTY_NOT_ALLOWED"
   | "OPERATOR_FROZEN"
   | "DISPUTED_TICKET_EXCLUDED"
+  | "TICKET_OMITTED_FROM_EPOCH"
   | "MERKLE_PROOF_MISMATCH"
   | "CART_MANDATE_TAMPERED"
   | "QUOTE_EXPIRED_30043"

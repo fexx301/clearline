@@ -11,15 +11,17 @@ function fmtUsd(raw: bigint): string {
 async function runDemoEpoch() {
   const epoch = buildCyclicAuditEpoch(1);
   console.log("=== Clearline Cyclic Audit Epoch #1 ===");
-  console.log(`Attempted calls: ${epoch.netting.attemptedCount} (${fmtUsd(epoch.netting.attemptedGrossRaw)} gross = ${epoch.netting.grossConfirmationClicks} HSP clicks)`);
-  console.log(`Excluded bad SLA: ${epoch.netting.disputedCount} (${fmtUsd(epoch.netting.disputedGrossRaw)} = ${epoch.netting.disputedSpendPct}% struck pre-settlement)`);
-  console.log(`Valid calls:      ${epoch.netting.validCount} (${fmtUsd(epoch.netting.validGrossRaw)} gross across ${epoch.endOfDayTabPairs} directed vendor pairs)`);
-  console.log(`Net settlement:   ${epoch.netting.debtors.length} HSP payment (${fmtUsd(epoch.netting.netVolumeRaw)} = ${epoch.netting.netToValidGrossPct}% of valid gross = ${epoch.netting.clearlineConfirmationClicks} HSP clicks)`);
-  console.log(`Cover-1 sizing:   DF=${fmtUsd(epoch.cover1.totalDefaultFundRaw)} >= maxUncovered=${fmtUsd(epoch.cover1.largestSingleUncoveredCapRaw)} (${epoch.cover1.cover1Satisfied ? "PASS" : "FAIL"})`);
+  console.log(`Attempted jobs:     ${epoch.netting.attemptedCount} (${fmtUsd(epoch.netting.attemptedGrossRaw)} attempted)`);
+  console.log(`Struck bad SLA:     ${epoch.netting.disputedCount} (${fmtUsd(epoch.netting.disputedGrossRaw)} = ${epoch.netting.disputedSpendPct}% struck pre-settlement)`);
+  console.log(`Verified valid:     ${epoch.netting.validCount} (${fmtUsd(epoch.netting.validGrossRaw)} gross across ${epoch.endOfDayTabPairs} directed pairs = ${epoch.netting.verifiedGrossConfirmationClicks} HSP clicks individually)`);
+  console.log(`Net settlement:     ${epoch.netting.debtors.length} HSP payment (${fmtUsd(epoch.netting.netVolumeRaw)} = ${epoch.netting.settlementVolumeReductionPct}% settlement volume reduction; ${epoch.netting.verifiedGrossConfirmationClicks} -> ${epoch.netting.clearlineConfirmationClicks} HSP clicks)`);
+  console.log(`Peak working cap:   ${fmtUsd(epoch.cover1.peakWorkingCapitalRaw)} posted across 5 reusable bonds ($0.2500) + Cover-1 fund (${fmtUsd(epoch.cover1.totalDefaultFundRaw)}) [separate from settlement volume]`);
+  console.log(`Cover-1 sizing:     DF=${fmtUsd(epoch.cover1.totalDefaultFundRaw)} >= maxUncovered=${fmtUsd(epoch.cover1.largestSingleUncoveredCapRaw)} (${epoch.cover1.cover1Satisfied ? "PASS" : "FAIL"})`);
+  console.log(`Admission receipts: ${epoch.receipts.length} hash-chained receipts issued for anti-omission verification`);
   console.log("Debtors:", epoch.netting.debtors.map((d) => `${d.account.slice(0, 10)}..=${fmtUsd(d.amountRaw)}`).join(", "));
   console.log("Creditors:", epoch.netting.creditors.map((c) => `${c.account.slice(0, 10)}..=${fmtUsd(c.amountRaw)}`).join(", "));
-  console.log(`epochRoot:        ${epoch.netting.epochRoot}`);
-  console.log(`excludedRoot:     ${epoch.netting.excludedRoot}`);
+  console.log(`epochRoot:          ${epoch.netting.epochRoot}`);
+  console.log(`excludedRoot:       ${epoch.netting.excludedRoot}`);
 
   if (process.argv.includes("--live-rpc")) {
     const snap = await fetchLiveHashKeySnapshot();

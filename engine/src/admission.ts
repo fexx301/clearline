@@ -1,10 +1,14 @@
-import type { HexAddress, ObligationTicket, OperatorProfile, Verdict } from "./types.ts";
+import { hashCanonical } from "./canonical.ts";
+import type { AdmissionReceipt, HexAddress, HexHash, ObligationTicket, OperatorProfile, Verdict } from "./types.ts";
 
 export const MARGIN_MULTIPLIER = 4n; // 25% reusable Initial Margin bond: $0.05 bond backs up to $0.20 net clearing.
 
 export interface MarginSnapshot {
   address: HexAddress;
   initialMarginRaw: bigint;
+  /** 4x bond ceiling before Cover-1 pool throttling */
+  bondCapRaw: bigint;
+  /** Effective cap after post-default Cover-1 auto-throttle: min(4 * bond, bond + availableDefaultFund) */
   maxNetDebitRaw: bigint;
   /** Outflows counted immediately at PENDING or FINALIZED (pessimistic debit) */
   allOutflowsRaw: bigint;
@@ -12,16 +16,20 @@ export interface MarginSnapshot {
   finalizedInflowsRaw: bigint;
   worstCaseNetDebitRaw: bigint;
   remainingCapacityRaw: bigint;
+  throttledByDefaultFund: boolean;
 }
 
 /**
- * Computes intraday pessimistic-debit / finalized-only-credit exposure for an operator.
- * Theorem: because DISPUTED tickets are excluded and unverified PENDING inflows do NOT offset
- * outflows, no later dispute can ever push worstCaseNetDebit above the admitted margin cap.
+ * Computes intraday pessimistic-debit / finalized-only-credit exposure for an operator,
+ * incorporating the post-default Cover-1 auto-throttle:
+ *   effectiveCap = min(4 * initialMargin, initialMargin + availableDefaultFundRaw).
+ *
+ * When availableDefaultFundRaw is omitted, assumes a fully funded Cover-1 pool (>= 3 * initialMargin).
  */
 export function computeMarginSnapshot(
   operator: OperatorProfile,
   existingTickets: ObligationTicket[],
+  availableDefaultFundRaw?: bigint,
 ): MarginSnapshot {
   const addr = operator.address.toLowerCase();
   let allOutflowsRaw = 0n;
@@ -30,7 +38,7 @@ export function computeMarginSnapshot(
   for (const t of existingTickets) {
     if (t.status === "DISPUTED") continue;
     if (t.payer.toLowerCase() === addr) {
-      // Pessimistic debit: PENDING and FINALIZED outflows debit capacity immediately
+      // Pessimistic debit: PENDING and FINALIZED outflows reserve capacity immediately
       allOutflowsRaw += t.amountRaw;
     }
     if (t.payee.toLowerCase() === addr && t.status === "FINALIZED") {
@@ -39,7 +47,16 @@ export function computeMarginSnapshot(
     }
   }
 
-  const maxNetDebitRaw = operator.frozen ? 0n : operator.initialMarginRaw * MARGIN_MULTIPLIER;
+  const bondCapRaw = operator.frozen ? 0n : operator.initialMarginRaw * MARGIN_MULTIPLIER;
+  const cover1CapRaw =
+    operator.frozen
+      ? 0n
+      : availableDefaultFundRaw !== undefined
+        ? operator.initialMarginRaw + availableDefaultFundRaw
+        : bondCapRaw;
+  const maxNetDebitRaw = bondCapRaw < cover1CapRaw ? bondCapRaw : cover1CapRaw;
+  const throttledByDefaultFund = !operator.frozen && cover1CapRaw < bondCapRaw;
+
   const worstCaseNetDebitRaw =
     allOutflowsRaw > finalizedInflowsRaw ? allOutflowsRaw - finalizedInflowsRaw : 0n;
   const remainingCapacityRaw =
@@ -48,11 +65,13 @@ export function computeMarginSnapshot(
   return {
     address: operator.address,
     initialMarginRaw: operator.initialMarginRaw,
+    bondCapRaw,
     maxNetDebitRaw,
     allOutflowsRaw,
     finalizedInflowsRaw,
     worstCaseNetDebitRaw,
     remainingCapacityRaw,
+    throttledByDefaultFund,
   };
 }
 
@@ -61,11 +80,14 @@ export function computeMarginSnapshot(
  * 1. Operator not frozen (e.g. prior default)
  * 2. Human Decision #2 ("With whom"): mutual counterparty allowlist
  * 3. Human Decision #1 ("How much risk"): 25% reusable bond cap under pessimistic-debit accounting
+ * 4. Post-Default Cover-1 Auto-Throttle: rejects new uncovered exposure exceeding remaining Default Fund
+ *    until operators replenish the pool.
  */
 export function admitObligationTicket(
   candidate: ObligationTicket,
   operatorsByAddr: Map<string, OperatorProfile>,
   existingTickets: ObligationTicket[],
+  availableDefaultFundRaw?: bigint,
 ): Verdict<MarginSnapshot> {
   const payerKey = candidate.payer.toLowerCase();
   const payeeKey = candidate.payee.toLowerCase();
@@ -101,18 +123,38 @@ export function admitObligationTicket(
     };
   }
 
-  const projected = computeMarginSnapshot(payer, [...existingTickets, { ...candidate, status: "PENDING" }]);
-  if (projected.worstCaseNetDebitRaw > projected.maxNetDebitRaw) {
+  const projected = computeMarginSnapshot(
+    payer,
+    [...existingTickets, { ...candidate, status: "PENDING" }],
+    availableDefaultFundRaw,
+  );
+
+  if (projected.worstCaseNetDebitRaw > projected.bondCapRaw) {
     return {
       ok: false,
       code: "MARGIN_CAP_EXCEEDED",
-      reason: `Projected worst-case net debit (${projected.worstCaseNetDebitRaw}) exceeds 4x bond cap (${projected.maxNetDebitRaw})`,
+      reason: `Projected worst-case net debit (${projected.worstCaseNetDebitRaw}) exceeds 4x bond cap (${projected.bondCapRaw})`,
       details: {
         payer: payer.address,
         ticketAmountRaw: candidate.amountRaw.toString(),
         projectedWorstCaseNetDebitRaw: projected.worstCaseNetDebitRaw.toString(),
-        maxNetDebitRaw: projected.maxNetDebitRaw.toString(),
+        bondCapRaw: projected.bondCapRaw.toString(),
         initialMarginRaw: payer.initialMarginRaw.toString(),
+      },
+    };
+  }
+
+  if (projected.worstCaseNetDebitRaw > projected.maxNetDebitRaw) {
+    const uncovered = projected.worstCaseNetDebitRaw - payer.initialMarginRaw;
+    return {
+      ok: false,
+      code: "COVER1_POOL_UNDERFUNDED",
+      reason: `Post-default Cover-1 auto-throttle: uncovered exposure (${uncovered}) exceeds remaining Default Fund (${availableDefaultFundRaw ?? 0n}); replenish fund or keep net debit <= ${projected.maxNetDebitRaw}`,
+      details: {
+        payer: payer.address,
+        projectedWorstCaseNetDebitRaw: projected.worstCaseNetDebitRaw.toString(),
+        effectiveCover1CapRaw: projected.maxNetDebitRaw.toString(),
+        availableDefaultFundRaw: (availableDefaultFundRaw ?? 0n).toString(),
       },
     };
   }
@@ -121,18 +163,155 @@ export function admitObligationTicket(
 }
 
 /**
+ * Serialized per-debtor capacity reservation ledger & Admission Receipt issuer.
+ * Solves two production clearinghouse integrity requirements:
+ * 1. Concurrent capacity reservation: every outbound ticket must carry the debtor's next monotonic
+ *    `debtorSeq` (starting at 1). Two racing tickets claiming the same capacity or stale sequence
+ *    cannot both commit — the second fails deterministically with `CONCURRENT_CAPACITY_CONFLICT`.
+ * 2. Anti-omission completeness: every admitted ticket produces a hash-chained `AdmissionReceipt`
+ *    delivered to BOTH payer and payee, enabling independent verification at epoch close that no
+ *    accepted ticket was silently dropped by the coordinator.
+ */
+export class CapacityReservationLedger {
+  private readonly operatorsByAddr: Map<string, OperatorProfile>;
+  private availableDefaultFundRaw: bigint;
+  private readonly tickets: ObligationTicket[] = [];
+  private readonly receipts: AdmissionReceipt[] = [];
+  private readonly nextDebtorSeq = new Map<string, number>();
+  private lastChainedHash: HexHash = ("0x" + "00".repeat(32)) as HexHash;
+
+  constructor(operators: OperatorProfile[], availableDefaultFundRaw?: bigint) {
+    this.operatorsByAddr = new Map(operators.map((o) => [o.address.toLowerCase(), o]));
+    this.availableDefaultFundRaw =
+      availableDefaultFundRaw ?? operators.reduce((acc, o) => acc + o.defaultFundShareRaw, 0n);
+  }
+
+  public getAvailableDefaultFundRaw(): bigint {
+    return this.availableDefaultFundRaw;
+  }
+
+  public setAvailableDefaultFundRaw(newFundRaw: bigint): void {
+    this.availableDefaultFundRaw = newFundRaw;
+  }
+
+  public getExpectedDebtorSeq(payer: HexAddress): number {
+    return this.nextDebtorSeq.get(payer.toLowerCase()) ?? 1;
+  }
+
+  public getTickets(): ObligationTicket[] {
+    return this.tickets.slice();
+  }
+
+  public getReceipts(): AdmissionReceipt[] {
+    return this.receipts.slice();
+  }
+
+  public getReceiptsFor(participant: HexAddress): AdmissionReceipt[] {
+    const lc = participant.toLowerCase();
+    return this.receipts.filter((r) => r.payer.toLowerCase() === lc || r.payee.toLowerCase() === lc);
+  }
+
+  /** Atomically reserves debtor capacity for `candidate` using strict per-debtor monotonic `debtorSeq`. */
+  public reserveAndAdmit(
+    candidate: ObligationTicket,
+    debtorSeq: number,
+    nowUnix: number = Math.floor(Date.now() / 1000),
+  ): Verdict<{ snapshot: MarginSnapshot; receipt: AdmissionReceipt }> {
+    const payerKey = candidate.payer.toLowerCase();
+    const expectedSeq = this.getExpectedDebtorSeq(candidate.payer);
+
+    if (debtorSeq !== expectedSeq) {
+      return {
+        ok: false,
+        code: "CONCURRENT_CAPACITY_CONFLICT",
+        reason: `Debtor ${candidate.payer} supplied stale or racing sequence ${debtorSeq} (expected ${expectedSeq}); concurrent capacity double-booking refused`,
+        details: {
+          payer: candidate.payer,
+          suppliedDebtorSeq: debtorSeq,
+          expectedDebtorSeq: expectedSeq,
+          ticketId: candidate.id,
+        },
+      };
+    }
+
+    const admission = admitObligationTicket(
+      candidate,
+      this.operatorsByAddr,
+      this.tickets,
+      this.availableDefaultFundRaw,
+    );
+    if (!admission.ok) return admission;
+
+    // Commit reservation synchronously and increment debtor sequence before returning receipt
+    const stored: ObligationTicket = { ...candidate, status: "PENDING" };
+    this.tickets.push(stored);
+    this.nextDebtorSeq.set(payerKey, expectedSeq + 1);
+
+    const ticketHash = hashCanonical({
+      id: stored.id,
+      epochId: stored.epochId,
+      payer: stored.payer.toLowerCase(),
+      payee: stored.payee.toLowerCase(),
+      amountRaw: stored.amountRaw.toString(),
+      nonce: stored.nonce,
+      slaHash: stored.slaHash.toLowerCase(),
+    });
+    const receiptSeq = this.receipts.length + 1;
+    const chainedReceiptHash = hashCanonical({
+      prev: this.lastChainedHash,
+      receiptSeq,
+      debtorSeq,
+      ticketHash,
+    });
+    this.lastChainedHash = chainedReceiptHash;
+
+    const receipt: AdmissionReceipt = {
+      receiptSeq,
+      debtorSeq,
+      epochId: stored.epochId,
+      ticketId: stored.id,
+      payer: stored.payer,
+      payee: stored.payee,
+      amountRaw: stored.amountRaw,
+      ticketHash,
+      chainedReceiptHash,
+      issuedAtUnix: nowUnix,
+    };
+    this.receipts.push(receipt);
+
+    return { ok: true, data: { snapshot: admission.data, receipt } };
+  }
+
+  public finalizeTicket(ticketId: string): void {
+    const t = this.tickets.find((x) => x.id === ticketId);
+    if (!t) throw new Error(`Unknown ticketId: ${ticketId}`);
+    t.status = "FINALIZED";
+  }
+
+  public disputeTicket(ticketId: string, disputeReason: string): void {
+    const t = this.tickets.find((x) => x.id === ticketId);
+    if (!t) throw new Error(`Unknown ticketId: ${ticketId}`);
+    t.status = "DISPUTED";
+    t.disputeReason = disputeReason;
+  }
+}
+
+/**
  * Checks Cover-1 Default Fund sizing rule:
  * defaultFund >= max_i(maxNetDebit_i - initialMargin_i) = 3 * max_i(initialMargin_i)
  */
-export function checkCover1Sizing(operators: OperatorProfile[]): {
+export function checkCover1Sizing(operators: OperatorProfile[], overrideTotalFundRaw?: bigint): {
   totalDefaultFundRaw: bigint;
   largestSingleUncoveredCapRaw: bigint;
+  peakWorkingCapitalRaw: bigint;
   cover1Satisfied: boolean;
 } {
   let totalDefaultFundRaw = 0n;
+  let totalInitialMarginRaw = 0n;
   let largestSingleUncoveredCapRaw = 0n;
   for (const op of operators) {
     totalDefaultFundRaw += op.defaultFundShareRaw;
+    totalInitialMarginRaw += op.initialMarginRaw;
     if (!op.frozen) {
       const uncoveredCap = op.initialMarginRaw * (MARGIN_MULTIPLIER - 1n);
       if (uncoveredCap > largestSingleUncoveredCapRaw) {
@@ -140,9 +319,11 @@ export function checkCover1Sizing(operators: OperatorProfile[]): {
       }
     }
   }
+  const effectiveFund = overrideTotalFundRaw ?? totalDefaultFundRaw;
   return {
-    totalDefaultFundRaw,
+    totalDefaultFundRaw: effectiveFund,
     largestSingleUncoveredCapRaw,
-    cover1Satisfied: totalDefaultFundRaw >= largestSingleUncoveredCapRaw,
+    peakWorkingCapitalRaw: totalInitialMarginRaw + effectiveFund,
+    cover1Satisfied: effectiveFund >= largestSingleUncoveredCapRaw,
   };
 }

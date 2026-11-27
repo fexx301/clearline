@@ -1,4 +1,4 @@
-import { admitObligationTicket, checkCover1Sizing } from "./admission.ts";
+import { CapacityReservationLedger, checkCover1Sizing } from "./admission.ts";
 import { hashCanonical } from "./canonical.ts";
 import { computeMultilateralNetting } from "./netting.ts";
 import type { HexAddress, ObligationTicket, OperatorProfile } from "./types.ts";
@@ -140,9 +140,9 @@ export function buildCyclicAuditEpoch(epochId: number, nowUnix: number = Math.fl
     ],
   ];
 
-  // Wait: verify VeriCheck & Feed & Audit & Depth exact net totals via admission + netting!
-  // Let's also verify every valid ticket passes the pessimistic-debit admission gate sequentially.
-  const admitted: ObligationTicket[] = [];
+  // Route every ticket through the serialized CapacityReservationLedger so every admission
+  // atomically reserves debtor capacity (strict monotonic debtorSeq) and emits a hash-chained AdmissionReceipt.
+  const ledger = new CapacityReservationLedger(operators);
   for (let i = 0; i < rawSpec.length; i++) {
     const [id, pId, rId, amountRaw, taskSummary, finalStatus, disputeReason] = rawSpec[i];
     const payer = byId.get(pId)!;
@@ -161,13 +161,20 @@ export function buildCyclicAuditEpoch(epochId: number, nowUnix: number = Math.fl
       disputeReason,
     };
 
-    const verdict = admitObligationTicket(ticket, byAddr, admitted);
+    const expectedSeq = ledger.getExpectedDebtorSeq(payer.address);
+    const verdict = ledger.reserveAndAdmit(ticket, expectedSeq, nowUnix);
     if (!verdict.ok) {
       throw new Error(`Demo ticket ${id} unexpectedly refused: ${verdict.code} — ${verdict.reason}`);
     }
-    admitted.push({ ...ticket, status: finalStatus });
+    if (finalStatus === "FINALIZED") {
+      ledger.finalizeTicket(id);
+    } else {
+      ledger.disputeTicket(id, disputeReason ?? "SLA_FAILED");
+    }
   }
 
+  const admitted = ledger.getTickets();
+  const receipts = ledger.getReceipts();
   const cover1 = checkCover1Sizing(operators);
   const { result, debtorProofs, creditorProofs } = computeMultilateralNetting(epochId, admitted);
 
@@ -179,6 +186,8 @@ export function buildCyclicAuditEpoch(epochId: number, nowUnix: number = Math.fl
   return {
     operators,
     tickets: admitted,
+    receipts,
+    ledger,
     cover1,
     netting: result,
     debtorProofs,

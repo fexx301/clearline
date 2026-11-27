@@ -119,9 +119,13 @@ export function computeMultilateralNetting(
 
   const attemptedGrossRaw = validGrossRaw + disputedGrossRaw;
   const netToValidGrossPct =
-    validGrossRaw > 0n ? Number((totalDebits * 10_000n) / validGrossRaw) / 100 : 0;
+    validGrossRaw > 0n ? Number((totalDebits * 10_000n + validGrossRaw / 2n) / validGrossRaw) / 100 : 0;
+  const settlementVolumeReductionPct =
+    validGrossRaw > 0n
+      ? Number(((validGrossRaw - totalDebits) * 10_000n + validGrossRaw / 2n) / validGrossRaw) / 100
+      : 0;
   const disputedSpendPct =
-    attemptedGrossRaw > 0n ? Number((disputedGrossRaw * 10_000n) / attemptedGrossRaw) / 100 : 0;
+    attemptedGrossRaw > 0n ? Number((disputedGrossRaw * 10_000n + attemptedGrossRaw / 2n) / attemptedGrossRaw) / 100 : 0;
 
   return {
     result: {
@@ -140,7 +144,9 @@ export function computeMultilateralNetting(
       epochRoot,
       excludedRoot,
       netToValidGrossPct,
+      settlementVolumeReductionPct,
       disputedSpendPct,
+      verifiedGrossConfirmationClicks: valid.length * 2,
       grossConfirmationClicks: epochTickets.length * 2,
       clearlineConfirmationClicks: debtors.length * 2,
     },

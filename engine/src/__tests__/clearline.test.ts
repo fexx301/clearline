@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { admitObligationTicket, checkCover1Sizing, computeMarginSnapshot } from "../admission.ts";
+import {
+  CapacityReservationLedger,
+  admitObligationTicket,
+  checkCover1Sizing,
+  computeMarginSnapshot,
+} from "../admission.ts";
 import { buildMerkleTree, canonicalJSON, getMerkleProof, verifyMerkleProof } from "../canonical.ts";
 import { buildCyclicAuditEpoch, buildSimulatedOperators } from "../desk.ts";
-import { verifyBeforeHspSigning } from "../firewall.ts";
+import { verifyBeforeHspSigning, verifyEpochCompleteness } from "../firewall.ts";
 import { buildMockPreparePaymentReply, formatHspQaReport } from "../hspClient.ts";
 import { computeMultilateralNetting } from "../netting.ts";
 import type { HexAddress, ObligationTicket } from "../types.ts";
@@ -36,11 +41,15 @@ test("Cyclic 5-wallet audit epoch hits exact 1:1 numbers, Cover-1 sizing, and 10
   assert.equal(epoch.netting.validGrossRaw, 622_000n);
   assert.equal(epoch.netting.debtors.length, 1);
   assert.equal(epoch.netting.netVolumeRaw, 182_000n);
+  assert.equal(epoch.netting.verifiedGrossConfirmationClicks, 44);
   assert.equal(epoch.netting.grossConfirmationClicks, 48);
   assert.equal(epoch.netting.clearlineConfirmationClicks, 2);
+  assert.equal(epoch.netting.settlementVolumeReductionPct, 70.74);
   assert.equal(epoch.cover1.totalDefaultFundRaw, 150_000n);
   assert.equal(epoch.cover1.largestSingleUncoveredCapRaw, 150_000n);
+  assert.equal(epoch.cover1.peakWorkingCapitalRaw, 400_000n);
   assert.equal(epoch.cover1.cover1Satisfied, true);
+  assert.equal(epoch.receipts.length, 24);
   assert.ok(epoch.endOfDayTabPairs > 10, "cyclic mesh must have many bilateral pairs so netting beats batching");
 
   // 1,000 random shuffles must yield the bit-for-bit identical epochRoot & excludedRoot
@@ -200,4 +209,81 @@ test("HSP QA Report strictly distinguishes payment-safe from payment-finalized",
   });
   assert.match(safeRep.statusNote, /not yet finalized/i);
   assert.equal(safeRep.teamAttributionVerified, true);
+});
+
+test("Post-default Cover-1 auto-throttle, concurrent capacity reservation, and anti-omission completeness proof", () => {
+  const ops = buildSimulatedOperators();
+  const desk = ops[0];
+  const audit = ops[1];
+
+  // 1. Concurrent capacity reservation: two tickets racing on debtorSeq=1 cannot both book capacity
+  const ledger = new CapacityReservationLedger(ops, 150_000n);
+  const t1: ObligationTicket = {
+    id: "RACE-1",
+    epochId: 2,
+    payer: desk.address,
+    payee: audit.address,
+    amountRaw: 120_000n,
+    nonce: 1,
+    slaHash: ("0x" + "11".repeat(32)) as `0x${string}`,
+    taskSummary: "Concurrent request A",
+    expiryUnix: 1_800_003_600,
+    status: "PENDING",
+  };
+  const t2: ObligationTicket = { ...t1, id: "RACE-2", nonce: 2, taskSummary: "Concurrent request B" };
+
+  const ok1 = ledger.reserveAndAdmit(t1, 1);
+  assert.equal(ok1.ok, true);
+  // Racing ticket reusing stale debtorSeq=1 is rejected cleanly with CONCURRENT_CAPACITY_CONFLICT
+  const raceFail = ledger.reserveAndAdmit(t2, 1);
+  assert.equal(raceFail.ok, false);
+  if (!raceFail.ok) assert.equal(raceFail.code, "CONCURRENT_CAPACITY_CONFLICT");
+
+  // 2. Post-default Cover-1 Auto-Throttle: after default drops DF from $0.1500 -> $0.0180,
+  //    effective Round 2 cap drops from $0.2000 -> $0.0680 ($0.0500 bond + $0.0180 remaining DF)
+  const postDefaultLedger = new CapacityReservationLedger(ops, 18_000n);
+  const overThrottled: ObligationTicket = {
+    ...t1,
+    id: "POST-DEF-OVER",
+    payer: audit.address,
+    payee: ops[2].address,
+    amountRaw: 100_000n, // <= 200k bond cap, but uncovered 50k > 18k remaining DF!
+  };
+  const throttled = postDefaultLedger.reserveAndAdmit(overThrottled, 1);
+  assert.equal(throttled.ok, false);
+  if (!throttled.ok) assert.equal(throttled.code, "COVER1_POOL_UNDERFUNDED");
+
+  // Throttled ticket <= $0.0680 ($0.0180 uncovered) succeeds safely!
+  const safeThrottled = postDefaultLedger.reserveAndAdmit({ ...overThrottled, id: "POST-DEF-OK", amountRaw: 68_000n }, 1);
+  assert.equal(safeThrottled.ok, true);
+
+  // 3. Anti-omission completeness proof: creditor detects coordinator silently dropping a valid accepted ticket
+  const epoch = buildCyclicAuditEpoch(1, 1_800_000_000);
+  const auditReceipts = epoch.ledger.getReceiptsFor(audit.address);
+  const fullCheck = verifyEpochCompleteness({
+    epochId: 1,
+    participantAddress: audit.address,
+    heldReceipts: auditReceipts,
+    publishedTickets: epoch.tickets,
+    committedEpochRoot: epoch.netting.epochRoot,
+    committedExcludedRoot: epoch.netting.excludedRoot,
+  });
+  assert.equal(fullCheck.ok, true);
+
+  // Malicious coordinator omits T01 ($0.0600 owed to AuditScan) and recomputes a forged epochRoot
+  const tamperedTickets = epoch.tickets.filter((t) => t.id !== "T01");
+  const { result: forgedNet } = computeMultilateralNetting(1, tamperedTickets);
+  const omissionCheck = verifyEpochCompleteness({
+    epochId: 1,
+    participantAddress: audit.address,
+    heldReceipts: auditReceipts,
+    publishedTickets: tamperedTickets,
+    committedEpochRoot: forgedNet.epochRoot,
+    committedExcludedRoot: forgedNet.excludedRoot,
+  });
+  assert.equal(omissionCheck.ok, false);
+  if (!omissionCheck.ok) {
+    assert.equal(omissionCheck.code, "TICKET_OMITTED_FROM_EPOCH");
+    assert.equal(omissionCheck.details?.missingTicketId, "T01");
+  }
 });
