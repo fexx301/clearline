@@ -1,0 +1,11 @@
+{
+  "name": "clearline-engine",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test src/__tests__/*.test.ts",
+    "probe:hsp": "node src/cli.ts probe-hsp",
+    "demo:epoch": "node src/cli.ts demo-epoch"
+  }
+}
