@@ -1,0 +1,17 @@
+# Dependencies
+node_modules/
+contracts/out/
+contracts/cache/
+contracts/broadcast/
+
+# Env & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Build & OS
+dist/
+.DS_Store
+*.log
