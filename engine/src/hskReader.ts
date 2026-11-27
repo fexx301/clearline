@@ -1,11 +1,11 @@
 /**
  * Live read-only client for HashKey Chain Mainnet (Chain ID 177):
  * - JSON-RPC (`https://mainnet.hsk.xyz`): live block number, HSKSwap WHSK/USDT slot0 & liquidity, ERC-20 supply
- * - Blockscout (`https://hsk.blockscout.com/api/v2`): verified contract metadata & live token info
+ * - Blockscout (`https://hashkey.blockscout.com/api/v2`): verified contract metadata & live token info
  */
 
 export const HSK_MAINNET_RPC = "https://mainnet.hsk.xyz";
-export const HSK_BLOCKSCOUT_API = "https://hsk.blockscout.com/api/v2";
+export const HSK_BLOCKSCOUT_API = "https://hashkey.blockscout.com/api/v2";
 
 export const HSK_MAINNET_ADDRESSES = {
   WHSK: "0xB210D2120d57b758EE163cFfb43e73728c471Cf1",
