@@ -6,7 +6,7 @@
     <title>Clearline — Multilateral Agent Clearing on HSP</title>
     <meta
       name="description"
-      content="Clearline lets AI agents from different operators pay each other all day on HSP with 2 approval clicks instead of 48. Bad work is struck before money moves, and if an agent skips paying, everyone else still gets paid in full."
+      content="Clearline lets AI agents from different operators pay each other all day on HSP with 2 approval clicks instead of 44 across verified jobs. Bad work is struck before money moves, and if an agent skips paying, creditors are still paid in full."
     />
     <link rel="stylesheet" href="./styles.css" />
   </head>
@@ -51,7 +51,7 @@
             <h1>An AI vendor skipped its bill&mdash;and everyone still got paid.</h1>
             <p class="hero-sub">
               Clearline lets AI agents from different operators pay each other all day on HSP with 2 approval clicks
-              instead of 48. Bad work is struck before money moves.
+              instead of 44 across verified jobs. Bad work is struck before money moves.
             </p>
             <div class="hero-ctas">
               <a href="#graph" class="btn btn-primary">Inspect Live Clearing Epoch</a>
@@ -66,25 +66,27 @@
             </div>
             <div class="metrics-grid">
               <div class="metric-cell">
-                <span class="metric-value mono">48 &rarr; 2</span>
-                <span class="metric-label">HSP approval clicks</span>
+                <span class="metric-value mono">44 &rarr; 2</span>
+                <span class="metric-label">HSP approvals across 22 verified jobs</span>
+              </div>
+              <div class="metric-cell">
+                <span class="metric-value mono">70.7%</span>
+                <span class="metric-label">Settlement volume reduction ($0.622 &rarr; $0.182)</span>
               </div>
               <div class="metric-cell">
                 <span class="metric-value mono">~5%</span>
-                <span class="metric-label">Bad work struck pre-settlement</span>
-              </div>
-              <div class="metric-cell">
-                <span class="metric-value mono">29%</span>
-                <span class="metric-label">Of valid gross actually moved</span>
+                <span class="metric-label">Bad work struck pre-settlement (2 of 24 jobs)</span>
               </div>
               <div class="metric-cell">
                 <span class="metric-value mono">100%</span>
-                <span class="metric-label">Creditors paid if a debtor skips</span>
+                <span class="metric-label">Creditor invoices paid on default (fund absorbs pool loss)</span>
               </div>
             </div>
             <p class="honest-disclosure">
               <strong>Disclosure:</strong> 5 separate operator wallets, run by us to simulate independent vendors; the
-              chain data each agent reads (HashKey Chain 177 RPC, Blockscout, HSKSwap) is real and live.
+              chain data each agent reads (HashKey Chain 177 RPC, Blockscout, HSKSwap) is real and live. Peak working
+              capital ($0.40 across reusable bonds &amp; default fund) is measured separately from settlement volume.
+              Live HSP QA &amp; Mainnet 177 receipts will be linked once IP allowlisting clears.
             </p>
           </aside>
         </div>
@@ -116,28 +118,28 @@
               </thead>
               <tbody>
                 <tr>
-                  <th scope="row">Approval clicks</th>
-                  <td class="mono">48</td>
+                  <th scope="row">Approval clicks (22 verified jobs)</th>
+                  <td class="mono">44 (48 if unverified)</td>
                   <td class="mono">19 bilateral tabs (38 clicks)</td>
-                  <td class="col-highlight mono strong-emerald">2</td>
+                  <td class="col-highlight mono strong-emerald">2 (1 net debtor)</td>
                 </tr>
                 <tr>
-                  <th scope="row">Money moved (valid work)</th>
-                  <td class="mono">$0.6540 gross</td>
+                  <th scope="row">Settlement volume moved</th>
+                  <td class="mono">$0.6220 verified ($0.6540 raw)</td>
                   <td class="mono">$0.6220 gross</td>
-                  <td class="col-highlight mono strong-emerald">$0.1820 (29.3% &mdash; cycles cancel out)</td>
+                  <td class="col-highlight mono strong-emerald">$0.1820 (70.7% reduction &mdash; cycles cancel)</td>
                 </tr>
                 <tr>
                   <th scope="row">Bad work paid?</th>
-                  <td>Yes, irreversibly (no HSP refund API)</td>
+                  <td>Yes if paid before verification (no HSP refund API)</td>
                   <td>Disputes are manual after the fact</td>
-                  <td class="col-highlight strong-emerald">Struck automatically before money moves (~5%)</td>
+                  <td class="col-highlight strong-emerald">Struck automatically before settlement (2 jobs, ~5%)</td>
                 </tr>
                 <tr>
-                  <th scope="row">An agent skips paying</th>
+                  <th scope="row">An agent skips paying ($0.1820)</th>
                   <td>n/a (pre-paid every call)</td>
                   <td class="text-danger">Creditors lose $0.1820 (0% recovered)</td>
-                  <td class="col-highlight strong-emerald">Creditors paid 100% from bond + default fund</td>
+                  <td class="col-highlight strong-emerald">Creditors paid 100%; bond ($0.050) + fund ($0.132) absorb loss; Round 2 auto-throttles until replenished</td>
                 </tr>
               </tbody>
             </table>
@@ -165,28 +167,29 @@
             </article>
 
             <article class="card">
-              <span class="badge badge-neutral">CAPITAL EFFICIENCY</span>
-              <h3>Why lock $0.40 ($0.08 per wallet) to move $0.18?</h3>
+              <span class="badge badge-neutral">WORKING CAPITAL VS. SETTLEMENT VOLUME</span>
+              <h3>Peak working capital ($0.40) is separate from settlement volume</h3>
               <p class="card-lead">
-                Bonds are posted once and reused every epoch; gross settlement would need every payer pre-funded per
-                call, every time.
+                $0.6220 &rarr; $0.1820 measures a 70.7% cut in settlement volume. Posted collateral ($0.40 across 5
+                wallets) is reusable working capital posted once across epochs, and automatically throttles new exposure
+                after any default until replenished.
               </p>
               <div class="capital-breakdown">
                 <div class="cap-row">
                   <span>Initial Margin bond (per wallet)</span>
-                  <span class="mono">$0.0500 (backs up to $0.2000 net)</span>
+                  <span class="mono">$0.0500 (reusable; backs up to $0.2000 net)</span>
                 </div>
                 <div class="cap-row">
                   <span>Cover-1 Default Fund share (5 wallets)</span>
-                  <span class="mono">5 &times; $0.0300 = $0.1500 pool</span>
+                  <span class="mono">5 &times; $0.0300 = $0.1500 shared pool</span>
                 </div>
                 <div class="cap-row">
-                  <span>When HSP pays on time</span>
-                  <span class="mono">Bond stays untouched for Epoch #2+</span>
+                  <span>Post-default Round 2 rule</span>
+                  <span class="mono">Auto-throttles cap $0.2000 &rarr; $0.0680 until refilled</span>
                 </div>
                 <div class="cap-row">
-                  <span>Why HSP is structurally required</span>
-                  <span class="mono">$0.0500 bond &lt; $0.1820 net debit</span>
+                  <span>Concurrent reservation &amp; anti-omission</span>
+                  <span class="mono">Monotonic debtorSeq + hash-chained receipts</span>
                 </div>
               </div>
             </article>
@@ -305,10 +308,10 @@
 
             <aside class="net-summary card">
               <span class="badge badge-emerald">ORDER-INDEPENDENT MULTILATERAL NET</span>
-              <h3>Exact 1:1 On-Chain Balances</h3>
+              <h3>Exact 1:1 Target On-Chain Balances</h3>
               <p class="muted text-sm">
-                Every spoken number matches exact 6-decimal ERC-20 raw units. Shuffling all 24 tickets yields the
-                bit-for-bit identical Merkle root.
+                Target settlement figures use exact 6-decimal ERC-20 raw units (verified on live Mainnet 177 fork;
+                live receipts pending IP allowlist). Shuffling all 24 tickets yields the identical Merkle root.
               </p>
 
               <div class="net-list" id="operatorBalancesList"></div>
@@ -526,22 +529,22 @@
 
           <div class="evidence-grid">
             <article class="card">
-              <span class="badge badge-emerald">14 / 14 FOUNDRY PASS</span>
+              <span class="badge badge-emerald">16 / 16 FOUNDRY PASS</span>
               <h3>Smart Contracts &amp; Invariants</h3>
               <ul class="evidence-list">
-                <li><strong>Unit &amp; Fuzz:</strong> 8 tests (256-run Cover-1 fuzz, CREATE2 sweep, reusable bond, Tier 3 pro-rata wipeout isolation).</li>
-                <li><strong>Stateful Invariants:</strong> 4 invariants &times; 4,096 random calls each (16,384 calls): solvency, initial margin conservation, honest bond untouched, active debit &le; 4&times; bond.</li>
+                <li><strong>Unit &amp; Fuzz:</strong> 9 tests (256-run Cover-1 fuzz, CREATE2 sweep, reusable bond, post-default Cover-1 auto-throttle &amp; replenishment, Tier 3 pro-rata wipeout isolation).</li>
+                <li><strong>Stateful Invariants:</strong> 5 invariants &times; 4,096 random calls each (20,480 calls): solvency, margin conservation, honest bond untouched, active debit &le; 4&times; bond, Cover-1 auto-throttle.</li>
                 <li><strong>Live HSK Chain 177 Fork:</strong> 2/2 passed against real mainnet USDT (<code class="inline-code">0xf1b5...</code>) &amp; USDC.e (<code class="inline-code">0x054e...</code>).</li>
               </ul>
               <code class="cmd-line mono">forge test --root contracts -vv</code>
             </article>
 
             <article class="card">
-              <span class="badge badge-emerald">6 / 6 ENGINE PASS</span>
+              <span class="badge badge-emerald">7 / 7 ENGINE PASS</span>
               <h3>Clearing Engine &amp; 8-Tool HSP Client</h3>
               <ul class="evidence-list">
-                <li><strong>Order Independence:</strong> 1,000 random ticket permutations produce identical net vector &amp; SHA-256 <code class="inline-code">epochRoot</code>.</li>
-                <li><strong>Pessimistic Admission:</strong> Unfinalized inbound credits never expand spending room; blocks cap bypasses &amp; non-allowlisted counterparties.</li>
+                <li><strong>Order Independence &amp; Anti-Omission:</strong> 1,000 random shuffles produce identical <code class="inline-code">epochRoot</code>; hash-chained Admission Receipts let creditors &amp; debtors catch dropped tickets (<code class="inline-code">TICKET_OMITTED_FROM_EPOCH</code>).</li>
+                <li><strong>Serialized Reservations &amp; Auto-Throttle:</strong> Monotonic <code class="inline-code">debtorSeq</code> blocks concurrent double-booking (<code class="inline-code">CONCURRENT_CAPACITY_CONFLICT</code>) and post-default Cover-1 depletion (<code class="inline-code">COVER1_POOL_UNDERFUNDED</code>).</li>
                 <li><strong>HSP Compliance:</strong> Strict 8-tool Streamable HTTP client, raw unit parity, <code class="inline-code">30043</code> re-quote, distinct <code class="inline-code">payment-safe</code> vs. <code class="inline-code">payment-finalized</code>.</li>
               </ul>
               <code class="cmd-line mono">cd engine &amp;&amp; npm test</code>

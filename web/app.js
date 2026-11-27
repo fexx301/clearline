@@ -290,11 +290,11 @@ function renderGraph() {
   const badgeEl = document.getElementById("graphModeBadge");
 
   if (state.graphMode === "gross") {
-    titleEl.textContent = "Pay Every Call: 24 Gross Bilateral Transfers";
+    titleEl.textContent = "Pay Every Call: 22 Verified Jobs (24 Attempted)";
     descEl.textContent =
-      "48 manual HSP confirmation clicks. 2 bad-SLA deliverables ($0.0320) are paid irreversibly because HSP has no refund API.";
+      "With the same quality check on both sides, paying the 22 verified jobs individually on HSP takes 44 approval clicks ($0.6220 gross) — or 48 clicks ($0.6540) if unverified, paying 2 bad-SLA deliverables irreversibly.";
     badgeEl.className = "badge badge-red mono";
-    badgeEl.textContent = "48 CLICKS · $0.6540 GROSS";
+    badgeEl.textContent = "44 VERIFIED CLICKS · $0.6220 GROSS";
 
     const pairCount = new Map();
     state.tickets.forEach((t) => {
@@ -347,9 +347,9 @@ function renderGraph() {
   } else {
     titleEl.textContent = "Clearline Multilateral Net: 1 HSP Payment -> Atomic Payout";
     descEl.textContent =
-      "All cyclic vendor calls cancel out. 2 bad-SLA tickets ($0.0320) struck pre-settlement. Desk Broker completes 2 HSP clicks ($0.1820) to its CREATE2 receiver; Clearinghouse pays all 4 creditors atomically.";
+      "Cyclic vendor calls cancel out for a 70.7% reduction in settlement volume ($0.6220 -> $0.1820). 2 bad-SLA tickets ($0.0320) are struck pre-settlement. Desk Broker completes 2 HSP clicks instead of 44; Clearinghouse pays all 4 creditors atomically.";
     badgeEl.className = "badge badge-emerald mono";
-    badgeEl.textContent = "2 CLICKS · $0.1820 NET (29.3%)";
+    badgeEl.textContent = "2 CLICKS (44→2) · 70.7% VOLUME CUT";
 
     // Draw Desk -> CREATE2 Hub (single HSP leg)
     edgesLayer.appendChild(
@@ -768,24 +768,28 @@ function renderPlayground() {
                 <span>Tier 1 · Slash Defaulter&rsquo;s Bond &amp; Freeze</span>
                 <span class="mono strong-emerald">+$0.0500 (50,000 raw)</span>
               </div>
-              <p class="muted text-xs" style="margin:0">Desk Broker&rsquo;s $0.0500 bond slashed 100%, DF shares forfeited, wallet frozen (<code class="inline-code">defaultCount = 1</code>).</p>
+              <p class="muted text-xs" style="margin:0">Desk Broker&rsquo;s $0.0500 bond slashed 100%, its $0.0300 DF share forfeited, wallet frozen (<code class="inline-code">defaultCount = 1</code>).</p>
             </div>
             <div class="waterfall-tier tier-hit">
               <div class="tier-head">
-                <span>Tier 2 · Cover-1 Mutualized Default Fund</span>
+                <span>Tier 2 · Shared Cover-1 Default Fund Draw</span>
                 <span class="mono strong-emerald">+$0.1320 (132,000 raw)</span>
               </div>
-              <p class="muted text-xs" style="margin:0">Drawn from $0.1500 Cover-1 pool. <strong>$0.0180 reserve remains</strong>. Honest members&rsquo; $0.0500 bonds are <strong>100% untouched</strong>.</p>
+              <p class="muted text-xs" style="margin:0">
+                <strong>Who bears the loss:</strong> Creditors are paid 100% of their invoices, while the pool contributors absorb the $0.1320 mutualized loss. Each honest member&rsquo;s fund share drops <strong class="mono">$0.0300 &rarr; $0.0045</strong> (while their $0.0500 Initial Margin bonds stay 100% untouched).
+              </p>
             </div>
             <div class="waterfall-tier">
               <div class="tier-head">
-                <span>Tier 3 · Catastrophic Pro-Rata Haircut</span>
-                <span class="mono muted">$0.0000 (not triggered)</span>
+                <span>Post-Default Round 2 Auto-Throttle</span>
+                <span class="mono" style="color:var(--amber-text)">Cap $0.2000 &rarr; $0.0680</span>
               </div>
-              <p class="muted text-xs" style="margin:0">Only activates on simultaneous multi-debtor defaults exceeding Cover-1.</p>
+              <p class="muted text-xs" style="margin:0">
+                With only <strong class="mono">$0.0180</strong> left in the pool, <code class="inline-code">openEpoch()</code> automatically throttles new uncovered exposure to $0.0180 (<code class="inline-code">Cover1CapExceeded</code>) until operators replenish the fund back to $0.1500.
+              </p>
             </div>
             <div class="refusal-banner ok">
-              <strong>Result in Clearline Mode:</strong> <code class="inline-code">liquidateDefault()</code> + <code class="inline-code">settleEpoch()</code> pay all 4 creditors <strong class="mono">100% ($0.1820 / $0.1820)</strong>.
+              <strong>Result in Clearline Mode:</strong> <code class="inline-code">liquidateDefault()</code> + <code class="inline-code">settleEpoch()</code> pay all 4 creditors <strong class="mono">100% ($0.1820 / $0.1820)</strong> while showing exactly where every cent came from.
             </div>
           `
           }
@@ -812,18 +816,34 @@ function renderPlayground() {
               `;
             })
             .join("")}
-          <div class="kv-box" style="margin-top:16px">
+
+          <div class="waterfall-tier ${isTab ? "" : "tier-hit"}" style="margin-top:16px">
+            <div class="tier-head">
+              <span>Cover-1 Shared Default Fund Balance</span>
+              <span class="mono ${isTab ? "muted" : "strong-emerald"}">
+                ${isTab ? "$0.0000 (no shared fund)" : "$0.1500 → $0.0180 (-$0.1320 drawn)"}
+              </span>
+            </div>
+            <div class="bar-track" style="margin:6px 0">
+              <div class="bar-fill emerald" style="width:${isTab ? 0 : 12}%"></div>
+            </div>
+            <div class="muted text-xs">
+              ${isTab ? "No mutualized backstop exists in Tab Mode." : "12% ($0.0180) remains for Round 2; Round 2 cap auto-throttled to $0.0680 until replenished."}
+            </div>
+          </div>
+
+          <div class="kv-box" style="margin-top:12px">
             <div class="kv-row">
               <span>Honest vendors&rsquo; Initial Margin bonds</span>
               <code class="mono ${isTab ? "muted" : "strong-emerald"}">${isTab ? "n/a (no bonds)" : "4 × $0.0500 untouched (100%)"}</code>
             </div>
             <div class="kv-row">
-              <span>Remaining Cover-1 Default Fund</span>
-              <code class="mono">${isTab ? "$0.0000" : "$0.0180 (18,000 raw)"}</code>
+              <span>Honest vendors&rsquo; Default Fund share</span>
+              <code class="mono">${isTab ? "n/a" : "$0.0300 → $0.0045 each (pool loss borne here)"}</code>
             </div>
             <div class="kv-row">
-              <span>Foundry Invariant Proof</span>
-              <code class="mono">test_defaultWaterfall_Cover1_CreditorsPaid100Percent PASS</code>
+              <span>Foundry Proofs</span>
+              <code class="mono">Cover1_CreditorsPaid100Percent &amp; PostDefault_AutoThrottle PASS</code>
             </div>
           </div>
         </div>
@@ -842,37 +862,51 @@ function renderPlayground() {
   }
 
   if (state.activeAttack === "margin") {
-    const baseNet = 182000;
-    const cap = 200000;
-    const projected = baseNet + state.marginProbeRaw;
-    const blocked = projected > cap;
+    const isPostDefault = state.marginProbeRaw === -1;
+    const isConcurrent = state.marginProbeRaw === -2;
+    const baseNet = isPostDefault ? 0 : 182000;
+    const cap = isPostDefault ? 68000 : 200000;
+    const proposed = isPostDefault ? 100000 : isConcurrent ? 120000 : state.marginProbeRaw;
+    const projected = baseNet + proposed;
+    const blocked = isConcurrent || projected > cap;
+    const badgeText = isConcurrent
+      ? "REFUSAL: CONCURRENT_CAPACITY_CONFLICT"
+      : isPostDefault
+        ? "REFUSAL: COVER1_POOL_UNDERFUNDED"
+        : blocked
+          ? "REFUSAL: MARGIN_CAP_EXCEEDED"
+          : "ADMITTED WITHIN 4× BOND CAP";
     stage.innerHTML = `
       <div class="tab-toggle-bar">
         <div>
-          <span class="badge ${blocked ? "badge-red" : "badge-emerald"}">
-            ${blocked ? "REFUSAL: MARGIN_CAP_EXCEEDED" : "ADMITTED WITHIN 4× BOND CAP"}
-          </span>
-          <h3 style="margin-top:8px">Pessimistic-Debit 25% Bond Gate</h3>
+          <span class="badge ${blocked ? "badge-red" : "badge-emerald"}">${badgeText}</span>
+          <h3 style="margin-top:8px">Bond Cap, Post-Default Auto-Throttle &amp; Serialized Reservation</h3>
           <p class="muted text-sm" style="margin:0">
-            Desk Broker posted a $0.0500 bond (hard 4&times; cap = $0.2000) and already owes $0.1820 net. Test dispatching one more call:
+            Test all three admission guards: 4&times; bond cap, Round 2 post-default Cover-1 throttle ($0.2000 &rarr; $0.0680), and concurrent capacity double-booking.
           </p>
         </div>
-        <div class="filter-group">
-          <button type="button" class="filter-pill ${state.marginProbeRaw === 15000 ? "active" : ""}" id="probeSmall">Try +$0.0150 (Safe)</button>
-          <button type="button" class="filter-pill ${state.marginProbeRaw === 50000 ? "active" : ""}" id="probeOver">Try +$0.0500 (Over Cap)</button>
+        <div class="filter-group" style="flex-wrap:wrap">
+          <button type="button" class="filter-pill ${state.marginProbeRaw === 15000 ? "active" : ""}" id="probeSmall">+$0.0150 (Safe)</button>
+          <button type="button" class="filter-pill ${state.marginProbeRaw === 50000 ? "active" : ""}" id="probeOver">+$0.0500 (4× Cap)</button>
+          <button type="button" class="filter-pill ${isPostDefault ? "active" : ""}" id="probeThrottle">Post-Default $0.10</button>
+          <button type="button" class="filter-pill ${isConcurrent ? "active" : ""}" id="probeRace">Concurrent Race</button>
         </div>
       </div>
       <div class="kv-box">
-        <div class="kv-row"><span>Current finalized net debit</span><code class="mono">$0.1820 (182,000 raw)</code></div>
-        <div class="kv-row"><span>Proposed new ticket</span><code class="mono">+${fmtUsd(state.marginProbeRaw)} (${state.marginProbeRaw.toLocaleString()} raw)</code></div>
+        <div class="kv-row"><span>Scenario</span><code class="mono">${isConcurrent ? "Two concurrent tickets claiming debtorSeq #1" : isPostDefault ? "Round 2 after default left $0.0180 in Default Fund" : "Round 1 normal clearing ($0.1500 Default Fund)"}</code></div>
+        <div class="kv-row"><span>Proposed new ticket</span><code class="mono">+${fmtUsd(proposed)} (${proposed.toLocaleString()} raw)</code></div>
         <div class="kv-row"><span>Projected worst-case net debit</span><code class="mono ${blocked ? "text-danger" : "strong-emerald"}">${fmtUsd(projected)} (${projected.toLocaleString()} raw)</code></div>
-        <div class="kv-row"><span>Human-approved bond cap (4 &times; $0.0500)</span><code class="mono">$0.2000 (200,000 raw)</code></div>
+        <div class="kv-row"><span>Effective Cover-1 cap</span><code class="mono">${fmtUsd(cap)} (${cap.toLocaleString()} raw)</code></div>
       </div>
       <div class="refusal-banner ${blocked ? "" : "ok"}">
         ${
-          blocked
-            ? `<strong>BLOCKED AT ADMISSION:</strong> <code class="inline-code">MARGIN_CAP_EXCEEDED</code> — projected worst-case net debit (${projected}) exceeds 4&times; bond cap (200000). Also enforced on-chain across concurrent epochs via <code class="inline-code">activeNetDebit[debtor]</code>.`
-            : `<strong>ADMITTED:</strong> ${projected} &le; 200000 cap. Unfinalized inbound credits are never counted toward spending room.`
+          isConcurrent
+            ? `<strong>BLOCKED AT RESERVATION LEDGER:</strong> <code class="inline-code">CONCURRENT_CAPACITY_CONFLICT</code> — every outbound ticket requires the debtor&rsquo;s next monotonic <code class="inline-code">debtorSeq</code>. Two racing calls cannot book the same margin twice.`
+            : isPostDefault
+              ? `<strong>BLOCKED ON-CHAIN &amp; IN ENGINE:</strong> <code class="inline-code">COVER1_POOL_UNDERFUNDED</code> / <code class="inline-code">Cover1CapExceeded(auditScan, 50000, 18000)</code> — remaining $0.0180 Default Fund caps uncovered exposure at $0.0180 (max net debit $0.0680) until operators replenish.`
+              : blocked
+                ? `<strong>BLOCKED AT ADMISSION:</strong> <code class="inline-code">MARGIN_CAP_EXCEEDED</code> — projected worst-case net debit (${projected}) exceeds 4&times; bond cap (200000). Enforced across overlapping epochs via <code class="inline-code">activeNetDebit[debtor]</code>.`
+                : `<strong>ADMITTED:</strong> ${projected} &le; 200000 cap. Unfinalized inbound credits are never counted toward spending room.`
         }
       </div>
     `;
@@ -882,6 +916,14 @@ function renderPlayground() {
     };
     document.getElementById("probeOver").onclick = () => {
       state.marginProbeRaw = 50000;
+      renderPlayground();
+    };
+    document.getElementById("probeThrottle").onclick = () => {
+      state.marginProbeRaw = -1;
+      renderPlayground();
+    };
+    document.getElementById("probeRace").onclick = () => {
+      state.marginProbeRaw = -2;
       renderPlayground();
     };
     return;
@@ -943,13 +985,21 @@ function renderPlayground() {
       observed: "expired 12s ago",
       msg: "HSP 5-minute quote lock elapsed (error 30043). Firewall refuses stale signature and triggers fresh prepare_payment().",
     },
+    omitted: {
+      badge: "REFUSAL: TICKET_OMITTED_FROM_EPOCH",
+      ok: false,
+      field: "AdmissionReceipt #1 (T01)",
+      expected: "T01 ($0.0600 owed to AuditScan) included in epochRoot",
+      observed: "Silently dropped from coordinator's published bundle",
+      msg: "Every payer and payee holds hash-chained Admission Receipts for every accepted ticket. verifyEpochCompleteness() catches the dropped invoice before settlement.",
+    },
     clean: {
       badge: "PASS: EXACT QUOTE VERIFIED",
       ok: true,
-      field: "all 6 firewall invariants",
+      field: "all 6 firewall invariants + 24/24 receipts",
       expected: "exact parity",
       observed: "exact parity",
-      msg: "Merkle proof, pay_to, payer, token_total_raw='182000', and quote window all verified. Safe to present Human Confirmation #1.",
+      msg: "Merkle proof, 24/24 Admission Receipts, pay_to, payer, token_total_raw='182000', and quote window all verified. Safe to present Human Confirmation #1.",
     },
   };
   const v = variants[state.tamperVariant];
@@ -957,15 +1007,16 @@ function renderPlayground() {
     <div class="tab-toggle-bar">
       <div>
         <span class="badge ${v.ok ? "badge-emerald" : "badge-red"}">${v.badge}</span>
-        <h3 style="margin-top:8px">Debtor Local Signing Firewall (Zero Coordinator Trust)</h3>
+        <h3 style="margin-top:8px">Debtor Firewall &amp; Creditor Anti-Omission Verifier</h3>
         <p class="muted text-sm" style="margin:0">
-          Even a fully compromised coordinator cannot redirect funds or inflate amounts&mdash;the debtor verifies its own Merkle leaf before signing.
+          Neither debtors nor creditors trust the coordinator blindly&mdash;debtors check their Merkle leaf &amp; HSP quote, and every participant checks its hash-chained Admission Receipts against <code class="inline-code">epochRoot</code>.
         </p>
       </div>
       <div class="filter-group" style="flex-wrap:wrap">
         <button type="button" class="filter-pill ${state.tamperVariant === "pay_to" ? "active" : ""}" data-tv="pay_to">Swap pay_to</button>
         <button type="button" class="filter-pill ${state.tamperVariant === "amount" ? "active" : ""}" data-tv="amount">Inflate Amount</button>
         <button type="button" class="filter-pill ${state.tamperVariant === "expired" ? "active" : ""}" data-tv="expired">Expire Quote (30043)</button>
+        <button type="button" class="filter-pill ${state.tamperVariant === "omitted" ? "active" : ""}" data-tv="omitted">Drop T01 (Omission)</button>
         <button type="button" class="filter-pill ${state.tamperVariant === "clean" ? "active" : ""}" data-tv="clean">Valid Quote</button>
       </div>
     </div>
