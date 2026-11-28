@@ -31,6 +31,8 @@ Run all automated refusal tests locally with zero API keys:
 
 | Custom Error | What it prevents on-chain | Test / Invariant |
 |---|---|---|
+| `ParticipantSignatureMissing` | The coordinator opening an epoch that any listed debtor or creditor did not sign (missing, altered amounts, or replayed approval) | `ClearlineClearinghouse.t.sol` (`test_approval_*`) |
+| `SignatureCountMismatch` | Opening an epoch with fewer or more approvals than listed participants | `ClearlineClearinghouse.t.sol` (`test_approval_MissingCreditorSignatureRefused`) |
 | `MarginCapExceeded` | Opening an epoch where `activeNetDebit[debtor] + netDebit > initialMargin[debtor] * 4` (enforced across overlapping epochs) | `ClearlineClearinghouse.t.sol` + `invariant_activeNetDebitWithinMarginCap` |
 | `Cover1CapExceeded` | Opening a post-default epoch whose uncovered exposure exceeds remaining `totalDefaultFund` | `ClearlineClearinghouse.t.sol` (`test_PostDefault_Cover1AutoThrottle`) + `invariant_maxNetDebitRespectsCover1Throttle` |
 | `CounterpartyNotAllowed` | Clearing between a debtor and a creditor absent from `counterpartyAllowed[debtor][creditor]` | `ClearlineClearinghouse.t.sol` |

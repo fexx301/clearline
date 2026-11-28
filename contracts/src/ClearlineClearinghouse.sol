@@ -29,6 +29,16 @@ contract ClearlineClearinghouse {
     /// @notice 25% Initial Margin requirement: maxNetDebit <= initialMargin * 4.
     uint256 public constant MARGIN_MULTIPLIER = 4;
 
+    /// @notice EIP-712 types for the epoch approval every debtor and creditor must sign before `openEpoch`.
+    bytes32 public constant LEG_TYPEHASH = keccak256("Leg(address account,uint256 amount)");
+    bytes32 public constant EPOCH_APPROVAL_TYPEHASH = keccak256(
+        "EpochApproval(uint256 epochId,bytes32 epochRoot,bytes32 excludedRoot,Leg[] debtors,Leg[] creditors,uint64 settlementDeadline,bool enforceAllowlist)Leg(address account,uint256 amount)"
+    );
+    bytes32 private constant DOMAIN_TYPEHASH =
+        keccak256("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)");
+    uint256 private constant SECP256K1_HALF_ORDER =
+        0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0;
+
     // -------------------------------------------------------------------------
     // Types
     // -------------------------------------------------------------------------
@@ -91,6 +101,9 @@ contract ClearlineClearinghouse {
 
     uint256 public totalInitialMargin;
     uint256 public totalDefaultFund;
+    /// @notice Part of `totalDefaultFund` no member owns (a sole shareholder defaulted and forfeited its shares).
+    ///         It still covers future defaults, but no one can withdraw it and new depositors don't buy into it.
+    uint256 public reserveDefaultFund;
     uint256 public totalDefaultFundShares;
     uint256 public defaultFundEpoch = 1;
 
@@ -178,6 +191,8 @@ contract ClearlineClearinghouse {
     error DeadlineNotReached(uint64 deadline, uint256 currentTimestamp);
     error EpochNotReady(uint256 settledCount, uint256 totalCount);
     error EpochAlreadySettled(uint256 epochId);
+    error SignatureCountMismatch(uint256 expected, uint256 provided);
+    error ParticipantSignatureMissing(address account);
 
     // -------------------------------------------------------------------------
     // Modifiers
@@ -245,10 +260,11 @@ contract ClearlineClearinghouse {
         token.safeTransferFrom(msg.sender, address(this), amount);
 
         uint256 shares;
-        if (totalDefaultFundShares == 0 || totalDefaultFund == 0) {
+        uint256 owned = totalDefaultFund - reserveDefaultFund;
+        if (totalDefaultFundShares == 0 || owned == 0) {
             shares = amount;
         } else {
-            shares = (amount * totalDefaultFundShares) / totalDefaultFund;
+            shares = (amount * totalDefaultFundShares) / owned;
             if (shares == 0) revert ZeroAmount();
         }
 
@@ -270,12 +286,12 @@ contract ClearlineClearinghouse {
         uint256 currentShares = _effectiveDefaultFundShares(msg.sender);
         if (currentShares < shares) revert InsufficientBalance();
 
-        uint256 amountOut = (shares * totalDefaultFund) / totalDefaultFundShares;
+        uint256 amountOut = (shares * (totalDefaultFund - reserveDefaultFund)) / totalDefaultFundShares;
         defaultFundShares[msg.sender] = currentShares - shares;
         totalDefaultFundShares -= shares;
         totalDefaultFund -= amountOut;
 
-        if (totalDefaultFund == 0 && totalDefaultFundShares > 0) {
+        if (totalDefaultFund == reserveDefaultFund && totalDefaultFundShares > 0) {
             defaultFundEpoch += 1;
             totalDefaultFundShares = 0;
         }
@@ -326,16 +342,27 @@ contract ClearlineClearinghouse {
 
     /// @notice Commits a canonical netted epoch on-chain, enforces 25% margin caps, conservation of value,
     ///         and counterparty allowlists, and assigns deterministic CREATE2 HSP `pay_to` receivers.
+    ///         Every debtor and creditor must have signed this exact epoch (`epochApprovalDigest`), so the
+    ///         coordinator cannot charge or credit any wallet without that wallet's own signature.
+    /// @param signatures 65-byte (r,s,v) signatures, debtors first then creditors, in leg order.
     function openEpoch(
         bytes32 epochRoot,
         bytes32 excludedRoot,
         LegInput[] calldata debtors,
         LegInput[] calldata creditors,
         uint64 settlementDeadline,
-        bool enforceAllowlist
+        bool enforceAllowlist,
+        bytes[] calldata signatures
     ) external onlyCoordinator nonReentrant returns (uint256 epochId) {
         if (debtors.length == 0 || creditors.length == 0) revert EmptyLegs();
         if (settlementDeadline <= block.timestamp) revert DeadlineInPast();
+
+        _verifyApprovals(
+            epochApprovalDigest(nextEpochId, epochRoot, excludedRoot, debtors, creditors, settlementDeadline, enforceAllowlist),
+            debtors,
+            creditors,
+            signatures
+        );
 
         epochId = nextEpochId++;
         openEpochCount += 1;
@@ -368,6 +395,71 @@ contract ClearlineClearinghouse {
             maxSingleUncovered,
             totalDefaultFund >= maxSingleUncovered
         );
+    }
+
+    /// @notice EIP-712 domain separator (recomputed per call so it stays correct on forks).
+    function domainSeparator() public view returns (bytes32) {
+        return keccak256(
+            abi.encode(DOMAIN_TYPEHASH, keccak256("Clearline"), keccak256("1"), block.chainid, address(this))
+        );
+    }
+
+    /// @notice The EIP-712 digest each participant signs to approve epoch `epochId` exactly as posted.
+    ///         `epochId` must equal `nextEpochId` at opening, so an approval can never be replayed.
+    function epochApprovalDigest(
+        uint256 epochId,
+        bytes32 epochRoot,
+        bytes32 excludedRoot,
+        LegInput[] calldata debtors,
+        LegInput[] calldata creditors,
+        uint64 settlementDeadline,
+        bool enforceAllowlist
+    ) public view returns (bytes32) {
+        bytes32 structHash = keccak256(
+            abi.encode(
+                EPOCH_APPROVAL_TYPEHASH,
+                epochId,
+                epochRoot,
+                excludedRoot,
+                _hashLegs(debtors),
+                _hashLegs(creditors),
+                settlementDeadline,
+                enforceAllowlist
+            )
+        );
+        return keccak256(abi.encodePacked("\x19\x01", domainSeparator(), structHash));
+    }
+
+    function _hashLegs(LegInput[] calldata legs) internal pure returns (bytes32) {
+        bytes32[] memory hashes = new bytes32[](legs.length);
+        for (uint256 i = 0; i < legs.length; ++i) {
+            hashes[i] = keccak256(abi.encode(LEG_TYPEHASH, legs[i].account, legs[i].amount));
+        }
+        return keccak256(abi.encodePacked(hashes));
+    }
+
+    function _verifyApprovals(
+        bytes32 digest,
+        LegInput[] calldata debtors,
+        LegInput[] calldata creditors,
+        bytes[] calldata signatures
+    ) internal pure {
+        uint256 expected = debtors.length + creditors.length;
+        if (signatures.length != expected) revert SignatureCountMismatch(expected, signatures.length);
+        for (uint256 i = 0; i < expected; ++i) {
+            address account = i < debtors.length ? debtors[i].account : creditors[i - debtors.length].account;
+            if (_recover(digest, signatures[i]) != account) revert ParticipantSignatureMissing(account);
+        }
+    }
+
+    /// @dev Returns address(0) for malformed or malleable (high-s) signatures, which never equals a leg account.
+    function _recover(bytes32 digest, bytes calldata sig) internal pure returns (address) {
+        if (sig.length != 65) return address(0);
+        bytes32 r = bytes32(sig[0:32]);
+        bytes32 s = bytes32(sig[32:64]);
+        uint8 v = uint8(sig[64]);
+        if (uint256(s) > SECP256K1_HALF_ORDER || (v != 27 && v != 28)) return address(0);
+        return ecrecover(digest, v, r, s);
     }
 
     function _registerDebtors(uint256 epochId, LegInput[] calldata debtors)
@@ -592,14 +684,21 @@ contract ClearlineClearinghouse {
         // Tier 2: Draw remaining deficit from the Cover-1 Mutualized Default Fund.
         uint256 tier2Draw = remainingAfterTier1 < totalDefaultFund ? remainingAfterTier1 : totalDefaultFund;
         if (tier2Draw > 0) {
+            // Unowned reserve absorbs losses before members' shares.
+            reserveDefaultFund -= tier2Draw < reserveDefaultFund ? tier2Draw : reserveDefaultFund;
             totalDefaultFund -= tier2Draw;
-            if (totalDefaultFund == 0) {
+            if (totalDefaultFund == reserveDefaultFund) {
                 // Wipeout isolation: old shares cannot dilute future fresh depositors.
                 defaultFundEpoch += 1;
                 totalDefaultFundShares = 0;
             }
         }
         wf.tier2Draw = tier2Draw;
+
+        // If the defaulter held the last shares, nobody owns what is left: lock it as reserve.
+        if (totalDefaultFundShares == 0) {
+            reserveDefaultFund = totalDefaultFund;
+        }
 
         // Tier 3: Catastrophic >Cover-1 residual deficit allocated pro-rata across creditors at settleEpoch().
         wf.tier3Uncovered = remainingAfterTier1 - tier2Draw;
@@ -678,7 +777,7 @@ contract ClearlineClearinghouse {
 
     function defaultFundBalanceOf(address member) external view returns (uint256) {
         if (totalDefaultFundShares == 0) return 0;
-        return (_effectiveDefaultFundShares(member) * totalDefaultFund) / totalDefaultFundShares;
+        return (_effectiveDefaultFundShares(member) * (totalDefaultFund - reserveDefaultFund)) / totalDefaultFundShares;
     }
 
     function getEpochDebtors(uint256 epochId) external view returns (DebtorLeg[] memory) {

@@ -16,10 +16,13 @@ Clearline is built to make its guarantees—and the exact edges of those guarant
 3. **Cover-1 vs. catastrophic multi-member defaults (`> Cover-1`):**
    - The shared safety fund is sized for **Cover-1** (100% creditor payout when the largest single net debtor defaults: `$0.0500` bond + `$0.1320` fund = `$0.1820`).
    - If two or more large debtors default simultaneously in the same epoch and combined shortfalls exceed Tier 1 + Tier 2, **Tier 3 pro-rata loss allocation** activates automatically in `settleEpoch()` so every creditor receives the exact pro-rata share of available funds, while honest members' 25% deposits remain 100% untouched.
+   - If the defaulter held the last safety-fund shares, the unowned remainder becomes a locked reserve (`reserveDefaultFund`): it still covers future defaults, but no one can withdraw it and new depositors don't buy into it.
    - After a Cover-1 default drains the shared safety fund (`$0.1500 → $0.0180`), `ClearlineClearinghouse.openEpoch()` and `maxNetDebitOf()` automatically throttle Round 2 max net debt (`$0.2000 → $0.0680`) until operators replenish the fund.
 
 4. **Coordinator authority and availability**
-   - Operators trust the coordinator to post the verified balances and roots. Signed ticket admission, receipt completeness checks and the HSP signing firewall run off-chain. On-chain, `openEpoch()` accepts the coordinator’s debtor and creditor entries without verifying participant signatures over those entries or deriving them from signed tickets. A balanced submission can therefore assign an incorrect obligation within the contract’s limits. [Epoch opening](../contracts/src/ClearlineClearinghouse.sol)
+   - The coordinator cannot charge or credit a wallet on its own: `openEpoch()` requires an EIP-712 approval of the exact epoch (every leg, roots, deadline, `epochId`) from every debtor and creditor, and refuses with `ParticipantSignatureMissing` otherwise. Approvals cannot be replayed, because they bind `epochId = nextEpochId`. [Epoch opening](../contracts/src/ClearlineClearinghouse.sol) · [`epochApproval.ts`](../engine/src/epochApproval.ts)
+   - The contract does not derive the legs from tickets on-chain. Each participant's software recomputes its net position from the signed tickets before approving.
+   - Availability trade-off: one participant refusing to sign blocks that epoch from opening on-chain, so a debtor can stall instead of paying. Resolving refusals on-chain (a challenge window or on-chain ticket proofs) is out of scope for this build.
    - If the coordinator goes offline permanently, open epochs still resolve permissionlessly via `sweepDebtor()`, `liquidateDefault()`, and `settleEpoch()`, and members can withdraw deposits once `openEpochCount == 0`. Permissionless decentralized epoch opening is out of scope for this hackathon build.
 
 5. **Scale projections vs. real micro-scale receipts:**

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import {TestBase} from "./TestBase.sol";
+import {EpochApprovals} from "./EpochApprovals.sol";
 import {IERC20Minimal} from "../src/interfaces/IERC20Minimal.sol";
 import {ClearlineReceiverFactory} from "../src/ClearlineReceiverFactory.sol";
 import {ClearlineClearinghouse} from "../src/ClearlineClearinghouse.sol";
@@ -10,18 +10,26 @@ import {ClearlineClearinghouse} from "../src/ClearlineClearinghouse.sol";
 ///         - REAL USDT (`0xf1b50ed67a9e2cc94ad3c477779e2d4cbfff9029`, OptimismMintableERC20, 6 dec)
 ///         - REAL USDC.e (`0x054ed45810DbBAb8B27668922D110669c9D88D0a`, FiatTokenV2_2 "Bridged USDC", 6 dec)
 ///         Run with: `forge test --match-contract ClearlineMainnetForkTest --fork-url https://mainnet.hsk.xyz`
-contract ClearlineMainnetForkTest is TestBase {
+contract ClearlineMainnetForkTest is EpochApprovals {
     address internal constant HSK_MAINNET_USDT = 0xF1B50eD67A9e2CC94Ad3c477779E2d4cBfFf9029;
     address internal constant HSK_MAINNET_USDC = 0x054ed45810DbBAb8B27668922D110669c9D88D0a;
     // Live HSKSwap WHSK/USDT 0.3% pool holds real mainnet USDT (verified live 2026-11-27)
     address internal constant LIVE_USDT_WHALE = 0x4ff515761864e7838B0AdB8b5b2B8B7A068905dC;
 
     address internal coordinator = address(0xC00D);
-    address internal deskBroker = address(0x1000000000000000000000000000000000000001);
-    address internal auditScan = address(0x2000000000000000000000000000000000000002);
-    address internal depthSight = address(0x3000000000000000000000000000000000000003);
-    address internal chainFeed = address(0x4000000000000000000000000000000000000004);
-    address internal veriCheck = address(0x5000000000000000000000000000000000000005);
+    address internal deskBroker;
+    address internal auditScan;
+    address internal depthSight;
+    address internal chainFeed;
+    address internal veriCheck;
+
+    function setUp() public {
+        deskBroker = _registerKey(0xC1EA0010);
+        auditScan = _registerKey(0xC1EA0002);
+        depthSight = _registerKey(0xC1EA0005);
+        chainFeed = _registerKey(0xC1EA000a);
+        veriCheck = _registerKey(0xC1EA000d);
+    }
 
     function testFork_HashKeyMainnet177_RealUSDT_ClearingAndDefaultWaterfall() public {
         // Skip cleanly if run without --fork-url https://mainnet.hsk.xyz
@@ -58,10 +66,7 @@ contract ClearlineMainnetForkTest is TestBase {
         creditors[2] = ClearlineClearinghouse.LegInput({account: chainFeed, amount: 35_000});
         creditors[3] = ClearlineClearinghouse.LegInput({account: veriCheck, amount: 23_000});
 
-        vm.prank(coordinator);
-        uint256 ep1 = ch.openEpoch(
-            keccak256("mainnet-fork-ep1"), keccak256("excluded"), debtors, creditors, uint64(block.timestamp + 300), true
-        );
+        uint256 ep1 = _open(ch, coordinator, keccak256("mainnet-fork-ep1"), keccak256("excluded"), debtors, creditors, uint64(block.timestamp + 300), true);
 
         address receiver = ch.predictDebtorReceiver(ep1, deskBroker);
         vm.prank(deskBroker);
@@ -74,10 +79,7 @@ contract ClearlineMainnetForkTest is TestBase {
         assertEq(ch.initialMargin(deskBroker), 50_000, "Bond reusable for Epoch 2");
 
         // Epoch 2: Live Cover-1 Default Waterfall on real HashKey Mainnet USDT
-        vm.prank(coordinator);
-        uint256 ep2 = ch.openEpoch(
-            keccak256("mainnet-fork-ep2"), keccak256("excluded"), debtors, creditors, uint64(block.timestamp + 60), true
-        );
+        uint256 ep2 = _open(ch, coordinator, keccak256("mainnet-fork-ep2"), keccak256("excluded"), debtors, creditors, uint64(block.timestamp + 60), true);
 
         vm.warp(block.timestamp + 61);
         uint256 dBefore = usdt.balanceOf(depthSight);

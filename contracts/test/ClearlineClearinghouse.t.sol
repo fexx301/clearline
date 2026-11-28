@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import {TestBase} from "./TestBase.sol";
+import {EpochApprovals} from "./EpochApprovals.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {ClearlineReceiver, ClearlineReceiverFactory} from "../src/ClearlineReceiverFactory.sol";
 import {ClearlineClearinghouse} from "../src/ClearlineClearinghouse.sol";
 
-contract ClearlineClearinghouseTest is TestBase {
+contract ClearlineClearinghouseTest is EpochApprovals {
     MockUSDC internal token;
     ClearlineReceiverFactory internal factory;
     ClearlineClearinghouse internal ch;
@@ -17,10 +17,11 @@ contract ClearlineClearinghouseTest is TestBase {
     // 5 simulated vendor operator wallets (sorted strictly ascending for canonical legs)
     uint256 internal constant DESK_PK = 0xA11CE;
     address internal deskBroker;
-    address internal auditScan = address(0x2000000000000000000000000000000000000001);
-    address internal depthSight = address(0x3000000000000000000000000000000000000002);
-    address internal chainFeed = address(0x4000000000000000000000000000000000000003);
-    address internal veriCheck = address(0x5000000000000000000000000000000000000004);
+    // Keys chosen so addresses keep the original ascending order (0x28.. < 0x3E.. < 0x47.. < 0x52..)
+    address internal auditScan;
+    address internal depthSight;
+    address internal chainFeed;
+    address internal veriCheck;
 
     // Exact 1:1 on-chain 6-decimal amounts ($0.0500 bond, $0.0300 fund share -> $0.1500 Cover-1 fund, $0.1820 net)
     uint256 internal constant BOND = 50_000; // $0.0500
@@ -29,7 +30,11 @@ contract ClearlineClearinghouseTest is TestBase {
 
     function setUp() public {
         vm.warp(1_800_000_000);
-        deskBroker = vm.addr(DESK_PK);
+        deskBroker = _registerKey(DESK_PK);
+        auditScan = _registerKey(0xC1EA0002);
+        depthSight = _registerKey(0xC1EA0005);
+        chainFeed = _registerKey(0xC1EA000a);
+        veriCheck = _registerKey(0xC1EA000d);
 
         token = new MockUSDC();
         factory = new ClearlineReceiverFactory();
@@ -87,10 +92,7 @@ contract ClearlineClearinghouseTest is TestBase {
         (ClearlineClearinghouse.LegInput[] memory debtors, ClearlineClearinghouse.LegInput[] memory creditors) =
             _demoLegs();
 
-        vm.prank(coordinator);
-        uint256 epochId = ch.openEpoch(
-            keccak256("epoch-1-valid"), keccak256("epoch-1-excluded"), debtors, creditors, uint64(block.timestamp + 300), true
-        );
+        uint256 epochId = _open(ch, coordinator, keccak256("epoch-1-valid"), keccak256("epoch-1-excluded"), debtors, creditors, uint64(block.timestamp + 300), true);
 
         address receiver = ch.predictDebtorReceiver(epochId, deskBroker);
         assertEq(receiver.code.length, 0, "receiver should be zero-code counterfactual before sweep");
@@ -132,10 +134,7 @@ contract ClearlineClearinghouseTest is TestBase {
         assertEq(ch.activeNetDebit(deskBroker), 0, "active debit cleared");
 
         // Reuse the SAME bond immediately in Epoch 2 without re-depositing!
-        vm.prank(coordinator);
-        uint256 epoch2 = ch.openEpoch(
-            keccak256("epoch-2-valid"), keccak256("epoch-2-excluded"), debtors, creditors, uint64(block.timestamp + 300), true
-        );
+        uint256 epoch2 = _open(ch, coordinator, keccak256("epoch-2-valid"), keccak256("epoch-2-excluded"), debtors, creditors, uint64(block.timestamp + 300), true);
         assertEq(epoch2, 2, "same bond reused for epoch 2");
     }
 
@@ -147,10 +146,7 @@ contract ClearlineClearinghouseTest is TestBase {
         (ClearlineClearinghouse.LegInput[] memory debtors, ClearlineClearinghouse.LegInput[] memory creditors) =
             _demoLegs();
 
-        vm.prank(coordinator);
-        uint256 epochId = ch.openEpoch(
-            keccak256("epoch-default"), keccak256("excluded"), debtors, creditors, uint64(block.timestamp + 60), true
-        );
+        uint256 epochId = _open(ch, coordinator, keccak256("epoch-default"), keccak256("excluded"), debtors, creditors, uint64(block.timestamp + 60), true);
 
         // Cannot liquidate before settlementDeadline
         vm.expectRevert(
@@ -204,10 +200,7 @@ contract ClearlineClearinghouseTest is TestBase {
         (ClearlineClearinghouse.LegInput[] memory debtors, ClearlineClearinghouse.LegInput[] memory creditors) =
             _demoLegs();
 
-        vm.prank(coordinator);
-        uint256 ep1 = ch.openEpoch(
-            keccak256("ep1-default"), keccak256("excluded"), debtors, creditors, uint64(block.timestamp + 60), true
-        );
+        uint256 ep1 = _open(ch, coordinator, keccak256("ep1-default"), keccak256("excluded"), debtors, creditors, uint64(block.timestamp + 60), true);
         vm.warp(block.timestamp + 61);
         ch.liquidateDefault(ep1, deskBroker);
         ch.settleEpoch(ep1);
@@ -222,17 +215,12 @@ contract ClearlineClearinghouseTest is TestBase {
         ClearlineClearinghouse.LegInput[] memory c2 = new ClearlineClearinghouse.LegInput[](1);
         c2[0] = ClearlineClearinghouse.LegInput({account: depthSight, amount: 100_000});
 
-        vm.prank(coordinator);
-        vm.expectRevert(
-            abi.encodeWithSelector(ClearlineClearinghouse.Cover1CapExceeded.selector, auditScan, 50_000, 18_000)
-        );
-        ch.openEpoch(keccak256("ep2-unreplenished"), bytes32(0), d2, c2, uint64(block.timestamp + 60), true);
+        _openExpectRevert(ch, coordinator, abi.encodeWithSelector(ClearlineClearinghouse.Cover1CapExceeded.selector, auditScan, 50_000, 18_000), keccak256("ep2-unreplenished"), bytes32(0), d2, c2, uint64(block.timestamp + 60), true);
 
         // Throttled Round 2 at $0.0680 ($0.0180 uncovered == remaining DF) succeeds and stays 100% Cover-1 solvent!
         d2[0].amount = 68_000;
         c2[0].amount = 68_000;
-        vm.prank(coordinator);
-        uint256 ep2 = ch.openEpoch(keccak256("ep2-throttled"), bytes32(0), d2, c2, uint64(block.timestamp + 60), true);
+        uint256 ep2 = _open(ch, coordinator, keccak256("ep2-throttled"), bytes32(0), d2, c2, uint64(block.timestamp + 60), true);
         assertEq(ep2, 2, "throttled round admitted safely");
 
         // Settle throttled Round 2 via HSP, then replenish Default Fund back to $0.1500 -> full $0.2000 unlocks!
@@ -269,10 +257,7 @@ contract ClearlineClearinghouseTest is TestBase {
         creditors[0] = ClearlineClearinghouse.LegInput({account: depthSight, amount: 300_000});
         creditors[1] = ClearlineClearinghouse.LegInput({account: chainFeed, amount: 100_000});
 
-        vm.prank(coordinator);
-        uint256 epochId = ch.openEpoch(
-            keccak256("catastrophic"), keccak256("none"), debtors, creditors, uint64(block.timestamp + 60), true
-        );
+        uint256 epochId = _open(ch, coordinator, keccak256("catastrophic"), keccak256("none"), debtors, creditors, uint64(block.timestamp + 60), true);
 
         vm.warp(block.timestamp + 61);
         uint256 dBefore = token.balanceOf(depthSight);
@@ -303,25 +288,16 @@ contract ClearlineClearinghouseTest is TestBase {
         ClearlineClearinghouse.LegInput[] memory creditors = new ClearlineClearinghouse.LegInput[](1);
         creditors[0] = ClearlineClearinghouse.LegInput({account: auditScan, amount: 200_001});
 
-        vm.prank(coordinator);
-        vm.expectRevert(
-            abi.encodeWithSelector(ClearlineClearinghouse.MarginCapExceeded.selector, deskBroker, 200_001, 200_000)
-        );
-        ch.openEpoch(keccak256("cap"), bytes32(0), debtors, creditors, uint64(block.timestamp + 60), true);
+        _openExpectRevert(ch, coordinator, abi.encodeWithSelector(ClearlineClearinghouse.MarginCapExceeded.selector, deskBroker, 200_001, 200_000), keccak256("cap"), bytes32(0), debtors, creditors, uint64(block.timestamp + 60), true);
 
         // Overlapping epoch check: 150k + 60k = 210k > 200k cap
         debtors[0].amount = 150_000;
         creditors[0].amount = 150_000;
-        vm.prank(coordinator);
-        ch.openEpoch(keccak256("ep1"), bytes32(0), debtors, creditors, uint64(block.timestamp + 60), true);
+        _open(ch, coordinator, keccak256("ep1"), bytes32(0), debtors, creditors, uint64(block.timestamp + 60), true);
 
         debtors[0].amount = 60_000;
         creditors[0].amount = 60_000;
-        vm.prank(coordinator);
-        vm.expectRevert(
-            abi.encodeWithSelector(ClearlineClearinghouse.MarginCapExceeded.selector, deskBroker, 210_000, 200_000)
-        );
-        ch.openEpoch(keccak256("ep2"), bytes32(0), debtors, creditors, uint64(block.timestamp + 60), true);
+        _openExpectRevert(ch, coordinator, abi.encodeWithSelector(ClearlineClearinghouse.MarginCapExceeded.selector, deskBroker, 210_000, 200_000), keccak256("ep2"), bytes32(0), debtors, creditors, uint64(block.timestamp + 60), true);
     }
 
     /// @notice Human Decision #2 ("With whom"): revoking a counterparty blocks epoch admission.
@@ -332,11 +308,7 @@ contract ClearlineClearinghouseTest is TestBase {
         (ClearlineClearinghouse.LegInput[] memory debtors, ClearlineClearinghouse.LegInput[] memory creditors) =
             _demoLegs();
 
-        vm.prank(coordinator);
-        vm.expectRevert(
-            abi.encodeWithSelector(ClearlineClearinghouse.CounterpartyNotAllowed.selector, deskBroker, veriCheck)
-        );
-        ch.openEpoch(keccak256("blocked"), bytes32(0), debtors, creditors, uint64(block.timestamp + 60), true);
+        _openExpectRevert(ch, coordinator, abi.encodeWithSelector(ClearlineClearinghouse.CounterpartyNotAllowed.selector, deskBroker, veriCheck), keccak256("blocked"), bytes32(0), debtors, creditors, uint64(block.timestamp + 60), true);
     }
 
     /// @notice Conservation of value & duplicate-account guards + bond withdrawal lock while epoch is open.
@@ -347,16 +319,11 @@ contract ClearlineClearinghouseTest is TestBase {
         ClearlineClearinghouse.LegInput[] memory creditors = new ClearlineClearinghouse.LegInput[](1);
         creditors[0] = ClearlineClearinghouse.LegInput({account: auditScan, amount: 99_999});
 
-        vm.prank(coordinator);
-        vm.expectRevert(
-            abi.encodeWithSelector(ClearlineClearinghouse.ConservationViolated.selector, 100_000, 99_999)
-        );
-        ch.openEpoch(keccak256("unbalanced"), bytes32(0), debtors, creditors, uint64(block.timestamp + 60), true);
+        _openExpectRevert(ch, coordinator, abi.encodeWithSelector(ClearlineClearinghouse.ConservationViolated.selector, 100_000, 99_999), keccak256("unbalanced"), bytes32(0), debtors, creditors, uint64(block.timestamp + 60), true);
 
         // Open valid epoch -> debtor cannot withdraw bond while open
         creditors[0].amount = 100_000;
-        vm.prank(coordinator);
-        ch.openEpoch(keccak256("valid"), bytes32(0), debtors, creditors, uint64(block.timestamp + 60), true);
+        _open(ch, coordinator, keccak256("valid"), bytes32(0), debtors, creditors, uint64(block.timestamp + 60), true);
 
         vm.prank(deskBroker);
         vm.expectRevert(abi.encodeWithSelector(ClearlineClearinghouse.MemberHasOpenEpochs.selector, deskBroker, 1));
@@ -380,10 +347,7 @@ contract ClearlineClearinghouseTest is TestBase {
         ClearlineClearinghouse.LegInput[] memory creditors = new ClearlineClearinghouse.LegInput[](1);
         creditors[0] = ClearlineClearinghouse.LegInput({account: auditScan, amount: 182_000});
 
-        vm.prank(coordinator);
-        uint256 epId = ch.openEpoch(
-            keccak256("mid-epoch-lock"), bytes32(0), debtors, creditors, uint64(block.timestamp + 60), true
-        );
+        uint256 epId = _open(ch, coordinator, keccak256("mid-epoch-lock"), bytes32(0), debtors, creditors, uint64(block.timestamp + 60), true);
         assertEq(ch.openEpochCount(), 1, "openEpochCount tracked");
         assertEq(ch.lockedEpochs(veriCheck), 0, "veriCheck is not in this epoch");
 
@@ -426,10 +390,7 @@ contract ClearlineClearinghouseTest is TestBase {
         ClearlineClearinghouse.LegInput[] memory creditors = new ClearlineClearinghouse.LegInput[](1);
         creditors[0] = ClearlineClearinghouse.LegInput({account: auditScan, amount: netDebit});
 
-        vm.prank(coordinator);
-        uint256 epochId = ch.openEpoch(
-            keccak256("fuzz"), bytes32(0), debtors, creditors, uint64(block.timestamp + 60), true
-        );
+        uint256 epochId = _open(ch, coordinator, keccak256("fuzz"), bytes32(0), debtors, creditors, uint64(block.timestamp + 60), true);
 
         if (partialPaid > 0) {
             address receiver = ch.predictDebtorReceiver(epochId, deskBroker);
@@ -454,5 +415,92 @@ contract ClearlineClearinghouseTest is TestBase {
         uint256 expectedTier1 = (netDebit - partialPaid) < BOND ? (netDebit - partialPaid) : BOND;
         uint256 expectedTier2 = (netDebit - partialPaid) - expectedTier1;
         assertEq(dfBefore - ch.totalDefaultFund(), expectedTier2, "exact Tier 2 draw");
+    }
+
+    // -------------------------------------------------------------------------
+    // Participant approvals: the coordinator cannot charge or credit a wallet without its signature
+    // -------------------------------------------------------------------------
+
+    function test_approval_MissingCreditorSignatureRefused() public {
+        (ClearlineClearinghouse.LegInput[] memory debtors, ClearlineClearinghouse.LegInput[] memory creditors) =
+            _demoLegs();
+        uint64 deadline = uint64(block.timestamp + 300);
+        bytes[] memory sigs = _approvalSigs(ch, keccak256("r"), bytes32(0), debtors, creditors, deadline, true);
+        sigs[2] = ""; // depthSight never signed
+
+        vm.prank(coordinator);
+        vm.expectRevert(abi.encodeWithSelector(ClearlineClearinghouse.ParticipantSignatureMissing.selector, depthSight));
+        ch.openEpoch(keccak256("r"), bytes32(0), debtors, creditors, deadline, true, sigs);
+
+        bytes[] memory short = new bytes[](4);
+        vm.prank(coordinator);
+        vm.expectRevert(abi.encodeWithSelector(ClearlineClearinghouse.SignatureCountMismatch.selector, 5, 4));
+        ch.openEpoch(keccak256("r"), bytes32(0), debtors, creditors, deadline, true, short);
+    }
+
+    function test_approval_CoordinatorCannotAlterSignedAmounts() public {
+        (ClearlineClearinghouse.LegInput[] memory debtors, ClearlineClearinghouse.LegInput[] memory creditors) =
+            _demoLegs();
+        uint64 deadline = uint64(block.timestamp + 300);
+        bytes[] memory sigs = _approvalSigs(ch, keccak256("r"), bytes32(0), debtors, creditors, deadline, true);
+
+        // Still balanced, but moves $0.0100 of AuditScan's credit to VeriCheck after everyone signed.
+        creditors[0].amount -= 10_000;
+        creditors[3].amount += 10_000;
+
+        vm.prank(coordinator);
+        vm.expectRevert(abi.encodeWithSelector(ClearlineClearinghouse.ParticipantSignatureMissing.selector, deskBroker));
+        ch.openEpoch(keccak256("r"), bytes32(0), debtors, creditors, deadline, true, sigs);
+    }
+
+    function test_approval_SignaturesCannotBeReplayedForNextEpoch() public {
+        (ClearlineClearinghouse.LegInput[] memory debtors, ClearlineClearinghouse.LegInput[] memory creditors) =
+            _demoLegs();
+        uint64 deadline = uint64(block.timestamp + 300);
+        bytes[] memory sigs = _approvalSigs(ch, keccak256("r"), bytes32(0), debtors, creditors, deadline, true);
+
+        vm.prank(coordinator);
+        ch.openEpoch(keccak256("r"), bytes32(0), debtors, creditors, deadline, true, sigs);
+
+        vm.prank(coordinator);
+        vm.expectRevert(abi.encodeWithSelector(ClearlineClearinghouse.ParticipantSignatureMissing.selector, deskBroker));
+        ch.openEpoch(keccak256("r"), bytes32(0), debtors, creditors, deadline, true, sigs);
+    }
+
+    /// @notice A sole safety-fund shareholder defaults: its forfeited remainder becomes locked reserve that still
+    ///         covers defaults, while the next depositor only owns what it deposited.
+    function test_reserve_SoleShareholderDefault_NotCapturedByNextDepositor() public {
+        ClearlineClearinghouse fresh = new ClearlineClearinghouse(address(token), factory, coordinator);
+        address[2] memory pair = [deskBroker, auditScan];
+        for (uint256 i = 0; i < 2; ++i) {
+            vm.startPrank(pair[i]);
+            token.approve(address(fresh), type(uint256).max);
+            fresh.depositInitialMargin(BOND);
+            fresh.setCounterpartyAllowed(pair[1 - i], true);
+            vm.stopPrank();
+        }
+        vm.prank(deskBroker);
+        fresh.depositDefaultFund(DF_SHARE); // the only shareholder
+
+        ClearlineClearinghouse.LegInput[] memory debtors = new ClearlineClearinghouse.LegInput[](1);
+        debtors[0] = ClearlineClearinghouse.LegInput({account: deskBroker, amount: 70_000});
+        ClearlineClearinghouse.LegInput[] memory creditors = new ClearlineClearinghouse.LegInput[](1);
+        creditors[0] = ClearlineClearinghouse.LegInput({account: auditScan, amount: 70_000});
+        uint256 epochId = _open(fresh, coordinator, keccak256("sole"), bytes32(0), debtors, creditors, uint64(block.timestamp + 60), true);
+
+        vm.warp(block.timestamp + 61);
+        fresh.liquidateDefault(epochId, deskBroker); // Tier 1: 50_000 bond, Tier 2: 20_000 from fund
+        fresh.settleEpoch(epochId);
+
+        assertEq(fresh.totalDefaultFundShares(), 0, "defaulter forfeited the only shares");
+        assertEq(fresh.totalDefaultFund(), 10_000, "10_000 left in the fund");
+        assertEq(fresh.reserveDefaultFund(), 10_000, "unowned remainder locked as reserve");
+
+        vm.startPrank(veriCheck);
+        token.approve(address(fresh), type(uint256).max);
+        fresh.depositDefaultFund(DF_SHARE);
+        vm.stopPrank();
+        assertEq(fresh.defaultFundBalanceOf(veriCheck), DF_SHARE, "new depositor owns only its own deposit");
+        assertEq(fresh.totalDefaultFund(), 40_000, "reserve still counts as cover");
     }
 }

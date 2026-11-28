@@ -30,9 +30,9 @@ test("doc counts across README, AGENTS, and web/index.html match actual tests an
   const foundryForkTests = countMatches(forkContractSrc, /^\s*function\s+test[A-Za-z0-9_]*\s*\(/gm);
   const foundryOfflineTotal = foundryUnitFuzzTests + foundryInvariants;
 
-  assert.equal(protocolEngineTests, 12, "Expected 12 protocol tests in clearline.test.ts");
-  assert.equal(totalEngineTests, 14, "Expected 14 total engine tests (12 protocol + 2 doc guards)");
-  assert.equal(foundryUnitFuzzTests, 10, "Expected 10 unit/fuzz tests in ClearlineClearinghouse.t.sol");
+  assert.equal(protocolEngineTests, 13, "Expected 13 protocol tests in clearline.test.ts");
+  assert.equal(totalEngineTests, 15, "Expected 15 total engine tests (13 protocol + 2 doc guards)");
+  assert.equal(foundryUnitFuzzTests, 14, "Expected 14 unit/fuzz tests in ClearlineClearinghouse.t.sol");
   assert.equal(foundryInvariants, 6, "Expected 6 invariants in ClearlineInvariant.t.sol");
   assert.equal(foundryForkTests, 2, "Expected 2 fork tests in ClearlineMainnetFork.t.sol");
 
@@ -68,7 +68,7 @@ test("doc counts across README, AGENTS, and web/index.html match actual tests an
   assert.match(readme, new RegExp(`\\b${foundryInvariants}/${foundryInvariants}\\b`), "README must state exact Foundry invariant count");
   assert.match(readme, new RegExp(`\\b${foundryForkTests}/${foundryForkTests}\\b`), "README must state exact Mainnet fork count");
   assert.match(readme, /24,576/, "README must state 24,576 stateful invariant calls");
-  assert.match(indexHtml, new RegExp(`${foundryOfflineTotal + foundryForkTests}\\s*/\\s*${foundryOfflineTotal + foundryForkTests}`), "web/index.html must state 18 / 18 Foundry pass");
+  assert.match(indexHtml, new RegExp(`${foundryOfflineTotal + foundryForkTests}\\s*/\\s*${foundryOfflineTotal + foundryForkTests}`), "web/index.html must state exact Foundry pass count");
   assert.match(indexHtml, new RegExp(`${totalEngineTests}\\s*/\\s*${totalEngineTests}`), "web/index.html must state exact engine pass count");
 });
 
@@ -97,6 +97,8 @@ test("every RefusalCode in types.ts and core Solidity custom error is documented
     "DeadlineNotReached",
     "EpochNotReady",
     "EpochAlreadySettled",
+    "ParticipantSignatureMissing",
+    "SignatureCountMismatch",
   ];
   const missingErrors = coreSolidityErrors.filter((err) => !refusalsDoc.includes(err));
   assert.deepEqual(missingErrors, [], `Solidity errors missing from docs/REFUSALS.md: ${missingErrors.join(", ")}`);

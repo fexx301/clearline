@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { recoverAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import {
   CapacityReservationLedger,
@@ -14,6 +15,7 @@ import { buildMockPreparePaymentReply, formatHspQaReport } from "../hspClient.ts
 import { computeMultilateralNetting } from "../netting.ts";
 import { reconcileCreditorDeltas, signHspEip712Payload } from "../settleRunner.ts";
 import { signObligationTicket, verifyObligationTicketSignature } from "../ticketAuth.ts";
+import { collectEpochApprovals, epochApprovalDigest, type EpochApprovalParams } from "../epochApproval.ts";
 import type { HexAddress, ObligationTicket } from "../types.ts";
 
 test("canonicalJSON matches HSP Appendix sorting rules", () => {
@@ -484,4 +486,39 @@ test("Per-operator ticket signature proves clearinghouse cannot forge or inflate
   assert.equal(ledger.getTickets().length, 0);
   const admitted = await ledger.reserveAndAdmitSigned(authentic, 1);
   assert.equal(admitted.ok, true);
+});
+
+test("Epoch approval digest matches ClearlineClearinghouse.epochApprovalDigest and every participant's signature recovers", async () => {
+  const debtorKey = privateKeyToAccount("0x00000000000000000000000000000000000000000000000000000000c1ea0010");
+  const creditorKey = privateKeyToAccount("0x00000000000000000000000000000000000000000000000000000000c1ea0002");
+  const fixture: EpochApprovalParams = {
+    chainId: 31337,
+    clearinghouse: "0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512",
+    epochId: 1n,
+    epochRoot: `0x${"11".repeat(32)}`,
+    excludedRoot: `0x${"22".repeat(32)}`,
+    debtors: [{ account: "0x1000000000000000000000000000000000000001", amount: 182_000n }],
+    creditors: [
+      { account: "0x2000000000000000000000000000000000000002", amount: 66_000n },
+      { account: "0x3000000000000000000000000000000000000003", amount: 116_000n },
+    ],
+    settlementDeadline: 1_900_000_000n,
+    enforceAllowlist: true,
+  };
+  // Value returned by the deployed contract (anvil, chain 31337) for exactly these inputs.
+  assert.equal(epochApprovalDigest(fixture), "0xe0ee4be4dd344b5aa81f2628f4b6c24f478d9c12e224911c3ee9f4547e19cc30");
+
+  const p: EpochApprovalParams = {
+    ...fixture,
+    debtors: [{ account: debtorKey.address, amount: 66_000n }],
+    creditors: [{ account: creditorKey.address, amount: 66_000n }],
+  };
+  const byAddr = new Map([debtorKey, creditorKey].map((a) => [a.address.toLowerCase(), a]));
+  const sigs = await collectEpochApprovals(byAddr, p);
+  const digest = epochApprovalDigest(p);
+  assert.equal(await recoverAddress({ hash: digest, signature: sigs[0] }), debtorKey.address);
+  assert.equal(await recoverAddress({ hash: digest, signature: sigs[1] }), creditorKey.address);
+
+  // A participant without a key cannot be silently skipped
+  await assert.rejects(collectEpochApprovals(new Map([[debtorKey.address.toLowerCase(), debtorKey]]), p), /No signing key/);
 });

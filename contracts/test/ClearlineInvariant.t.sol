@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import {TestBase} from "./TestBase.sol";
+import {EpochApprovals} from "./EpochApprovals.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
 import {ClearlineReceiverFactory} from "../src/ClearlineReceiverFactory.sol";
 import {ClearlineClearinghouse} from "../src/ClearlineClearinghouse.sol";
 
 /// @notice Stateful fuzz handler driving random deposits, epochs, HSP sweeps, defaults, settlements, and withdrawals.
-contract ClearlineHandler is TestBase {
+contract ClearlineHandler is EpochApprovals {
     MockUSDC public token;
     ClearlineReceiverFactory public factory;
     ClearlineClearinghouse public ch;
@@ -26,13 +26,15 @@ contract ClearlineHandler is TestBase {
         ClearlineReceiverFactory _factory,
         ClearlineClearinghouse _ch,
         address _coordinator,
-        address[5] memory _actors
+        uint256[5] memory _actorKeys
     ) {
         token = _token;
         factory = _factory;
         ch = _ch;
         coordinator = _coordinator;
-        actors = _actors;
+        for (uint256 i = 0; i < 5; ++i) {
+            actors[i] = _registerKey(_actorKeys[i]);
+        }
     }
 
     function depositMargin(uint256 actorSeed, uint256 rawAmount) external {
@@ -85,15 +87,12 @@ contract ClearlineHandler is TestBase {
         ClearlineClearinghouse.LegInput[] memory creditors = new ClearlineClearinghouse.LegInput[](1);
         creditors[0] = ClearlineClearinghouse.LegInput({account: creditor, amount: amt});
 
-        vm.prank(coordinator);
-        uint256 epochId = ch.openEpoch(
-            keccak256(abi.encode("root", epochCount())),
+        uint256 epochId = _open(ch, coordinator, keccak256(abi.encode("root", epochCount())),
             bytes32(0),
             debtors,
             creditors,
             uint64(block.timestamp + 60),
-            true
-        );
+            true);
         openEpochIds.push(epochId);
     }
 
@@ -158,7 +157,7 @@ contract ClearlineHandler is TestBase {
     }
 }
 
-contract ClearlineInvariantTest is TestBase {
+contract ClearlineInvariantTest is EpochApprovals {
     MockUSDC internal token;
     ClearlineReceiverFactory internal factory;
     ClearlineClearinghouse internal ch;
@@ -173,13 +172,10 @@ contract ClearlineInvariantTest is TestBase {
         factory = new ClearlineReceiverFactory();
         ch = new ClearlineClearinghouse(address(token), factory, coordinator);
 
-        actors = [
-            address(0x1000000000000000000000000000000000000001),
-            address(0x2000000000000000000000000000000000000002),
-            address(0x3000000000000000000000000000000000000003),
-            address(0x4000000000000000000000000000000000000004),
-            address(0x5000000000000000000000000000000000000005)
-        ];
+        uint256[5] memory actorKeys = [uint256(0xC1EA0010), 0xC1EA0002, 0xC1EA0005, 0xC1EA000a, 0xC1EA000d];
+        for (uint256 i = 0; i < 5; ++i) {
+            actors[i] = vm.addr(actorKeys[i]);
+        }
 
         for (uint256 i = 0; i < 5; ++i) {
             vm.startPrank(actors[i]);
@@ -189,7 +185,7 @@ contract ClearlineInvariantTest is TestBase {
             vm.stopPrank();
         }
 
-        handler = new ClearlineHandler(token, factory, ch, coordinator, actors);
+        handler = new ClearlineHandler(token, factory, ch, coordinator, actorKeys);
         targetContract(address(handler));
     }
 
@@ -257,11 +253,12 @@ contract ClearlineInvariantTest is TestBase {
         }
     }
 
-    /// @notice Zero stranded default-fund tokens: if shares == 0 then totalDefaultFund == 0, and openEpochCount matches openEpochIds.
+    /// @notice Zero stranded default-fund tokens: if shares == 0 then only the locked reserve remains, and openEpochCount matches openEpochIds.
     function invariant_defaultFundAccountingAndEpochCount() public view {
         assertEq(ch.openEpochCount(), handler.openEpochCount(), "OPEN_EPOCH_COUNT_MISMATCH");
         if (ch.totalDefaultFundShares() == 0) {
-            assertEq(ch.totalDefaultFund(), 0, "STRANDED_DF_TOKENS_WITH_ZERO_SHARES");
+            // Only the locked, unowned reserve may remain without shareholders.
+            assertEq(ch.totalDefaultFund(), ch.reserveDefaultFund(), "STRANDED_DF_TOKENS_WITH_ZERO_SHARES");
         }
     }
 }
