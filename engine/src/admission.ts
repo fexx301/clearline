@@ -89,7 +89,15 @@ export function admitObligationTicket(
   operatorsByAddr: Map<string, OperatorProfile>,
   existingTickets: ObligationTicket[],
   availableDefaultFundRaw?: bigint,
+  nowUnix: number = Math.floor(Date.now() / 1000),
 ): Verdict<MarginSnapshot> {
+  if (candidate.expiryUnix <= nowUnix) {
+    return {
+      ok: false,
+      code: "INVALID_TICKET",
+      reason: `Ticket ${candidate.id} expired at ${candidate.expiryUnix} (now ${nowUnix})`,
+    };
+  }
   if (candidate.amountRaw <= 0n) {
     return {
       ok: false,
@@ -261,6 +269,7 @@ export class CapacityReservationLedger {
       this.operatorsByAddr,
       this.tickets,
       this.availableDefaultFundRaw,
+      nowUnix,
     );
     if (!admission.ok) return admission;
 
@@ -315,17 +324,27 @@ export class CapacityReservationLedger {
     return this.reserveAndAdmit(signed.ticket, debtorSeq, nowUnix);
   }
 
+  /** PENDING -> FINALIZED only; a terminal ticket never changes again (other reservations rely on it). */
   public finalizeTicket(ticketId: string): void {
-    const t = this.tickets.find((x) => x.id === ticketId);
-    if (!t) throw new Error(`Unknown ticketId: ${ticketId}`);
+    const t = this.pendingTicket(ticketId);
     t.status = "FINALIZED";
   }
 
+  /** PENDING -> DISPUTED only, with a reason naming the SLA rule (e.g. "SLA_STALE_BLOCK: ..."). */
   public disputeTicket(ticketId: string, disputeReason: string): void {
-    const t = this.tickets.find((x) => x.id === ticketId);
-    if (!t) throw new Error(`Unknown ticketId: ${ticketId}`);
+    if (!/^SLA_[A-Z_]+: \S/.test(disputeReason)) {
+      throw new Error(`Dispute reason must name the failed SLA rule ("SLA_<RULE>: details"), got "${disputeReason}"`);
+    }
+    const t = this.pendingTicket(ticketId);
     t.status = "DISPUTED";
     t.disputeReason = disputeReason;
+  }
+
+  private pendingTicket(ticketId: string): ObligationTicket {
+    const t = this.tickets.find((x) => x.id === ticketId);
+    if (!t) throw new Error(`Unknown ticketId: ${ticketId}`);
+    if (t.status !== "PENDING") throw new Error(`Ticket ${ticketId} is already ${t.status}; terminal tickets are immutable`);
+    return t;
   }
 }
 

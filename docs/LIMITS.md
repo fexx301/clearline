@@ -9,6 +9,8 @@ Clearline is built to make its guarantees—and the exact edges of those guarant
    - Signed admission verifies each ticket against its payer’s ECDSA key. The Judge Console’s **Join as 6th operator** demo lets a visitor sign a ticket and see an altered amount rejected with `FORGED_TICKET_SIGNATURE`.
    - Note on browser preview digest: adding Operator #6 in the browser computes a live SHA-256 preview digest over the modified ticket set; the canonical binary Merkle root (`epochRoot`) for the 5-wallet audit epoch is computed in `engine/src/canonical.ts`.
 
+   - The demo epoch's ticket dispositions are scripted: `T23`'s 642s-stale payload is a demo input, while `T01`–`T22` and `T24` are re-checked against live chain data. If live data is missing or disagrees, the live desk reports `UNVERIFIED` or `CONTRADICTED` instead of a pass.
+
 2. **Pending live HSP QA & Mainnet `177` receipts (explicit status):**
    - The engine computes the 182000-unit net obligation from 622000 valid units. The Chain 177 fork test uses that obligation to exercise USDT receiver funding, clearing and the default waterfall. The separate USDC.e test checks deployed proxy code and six decimals. [Fork tests](../contracts/test/ClearlineMainnetFork.t.sol)
    - Live attributed HSP QA payment receipts (`merchant_name: "Clearline"`, `attribution_verified: true`) are gated on Cloudflare IP allowlisting for static egress IP `35.172.8.17` on `mcp-qa.hashkeymerchant.com`. Until that allowlist clears and live deployments execute, the Judge Console's HSP checkout explicitly labels itself **`QA simulation · awaiting IP allowlist`** and never fabricates transaction hashes.

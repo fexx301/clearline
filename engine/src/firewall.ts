@@ -314,6 +314,16 @@ export function verifyEpochCompleteness(params: {
   committedEpochRoot: HexHash;
   committedExcludedRoot: HexHash;
 }): Verdict<{ verifiedReceiptsCount: number; validIncludedCount: number; disputedAccountedCount: number }> {
+  const ids = new Set<string>();
+  for (const t of params.publishedTickets) {
+    if (ids.has(t.id)) {
+      return { ok: false, code: "INVALID_TICKET", reason: `Published bundle lists ticket ${t.id} more than once` };
+    }
+    ids.add(t.id);
+    if (t.epochId === params.epochId && t.status !== "FINALIZED" && t.status !== "DISPUTED") {
+      return { ok: false, code: "INVALID_TICKET", reason: `Published ticket ${t.id} is ${t.status}, not a terminal state` };
+    }
+  }
   const { result } = computeMultilateralNetting(params.epochId, params.publishedTickets);
   if (
     result.epochRoot.toLowerCase() !== params.committedEpochRoot.toLowerCase() ||
@@ -373,7 +383,8 @@ export function verifyEpochCompleteness(params: {
     }
 
     if (found.status === "DISPUTED") {
-      if (!found.disputeReason) {
+      // An exclusion must name the SLA rule it failed (e.g. "SLA_STALE_BLOCK: ..."), not just any text.
+      if (!found.disputeReason || !/^SLA_[A-Z_]+: \S/.test(found.disputeReason)) {
         return {
           ok: false,
           code: "TICKET_OMITTED_FROM_EPOCH",

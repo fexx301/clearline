@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
-import { extname, resolve } from "node:path";
+import { extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildCyclicAuditEpoch } from "../engine/src/desk.ts";
 import { fetchLiveHashKeySnapshot } from "../engine/src/hskReader.ts";
@@ -33,18 +33,33 @@ function serializeBigInts(value: unknown): unknown {
   return value;
 }
 
-// 45-second cache so judges get fast live HashKey Chain 177 audit output without hammering public RPCs
-let cachedDesk: { fetchedAtMs: number; report: LiveDeskRunReport } | null = null;
-
-async function getLiveDesk(forceRefresh = false): Promise<LiveDeskRunReport> {
-  const now = Date.now();
-  if (!forceRefresh && cachedDesk && now - cachedDesk.fetchedAtMs < 45_000) {
-    return cachedDesk.report;
-  }
-  const report = await runLiveFiveWalletAudit({ epochId: 1, persist: false });
-  cachedDesk = { fetchedAtMs: now, report };
-  return report;
+/**
+ * Caches an upstream call and shares one in-flight request among concurrent visitors, so public routes can't
+ * multiply RPC/Blockscout/HSP traffic. A forced refresh is honored at most once per `minRefreshMs`.
+ */
+function coalesced<T>(ttlMs: number, minRefreshMs: number, load: () => Promise<T>) {
+  let cached: { atMs: number; value: T } | null = null;
+  let inFlight: Promise<T> | null = null;
+  return (forceRefresh = false): Promise<T> => {
+    const age = cached ? Date.now() - cached.atMs : Infinity;
+    const fresh = forceRefresh ? age < minRefreshMs : age < ttlMs;
+    if (cached && fresh) return Promise.resolve(cached.value);
+    if (inFlight) return inFlight;
+    inFlight = load()
+      .then((value) => {
+        cached = { atMs: Date.now(), value };
+        return value;
+      })
+      .finally(() => {
+        inFlight = null;
+      });
+    return inFlight;
+  };
 }
+
+const getLiveDesk = coalesced<LiveDeskRunReport>(45_000, 15_000, () => runLiveFiveWalletAudit({ epochId: 1, persist: false }));
+const getLiveChain = coalesced(10_000, 10_000, () => fetchLiveHashKeySnapshot());
+const getHspHealth = coalesced(30_000, 30_000, () => new HspMcpClient().checkHealth());
 
 async function readOptionalJson(filePath: string): Promise<unknown | null> {
   try {
@@ -56,7 +71,14 @@ async function readOptionalJson(filePath: string): Promise<unknown | null> {
 }
 
 const server = createServer(async (req, res) => {
-  const url = new URL(req.url ?? "/", `http://${HOST}:${PORT}`);
+  let url: URL;
+  try {
+    url = new URL(req.url ?? "/", `http://${HOST}:${PORT}`);
+  } catch {
+    res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("Bad request");
+    return;
+  }
 
   try {
     if (url.pathname === "/healthz") {
@@ -74,7 +96,7 @@ const server = createServer(async (req, res) => {
 
     if (url.pathname === "/api/live-chain") {
       try {
-        const snapshot = await fetchLiveHashKeySnapshot();
+        const snapshot = await getLiveChain();
         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
         res.end(JSON.stringify({ ok: true, snapshot }));
       } catch (err) {
@@ -114,8 +136,7 @@ const server = createServer(async (req, res) => {
 
     if (url.pathname === "/api/hsp-health") {
       try {
-        const client = new HspMcpClient();
-        const health = await client.checkHealth();
+        const health = await getHspHealth();
         res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
         res.end(JSON.stringify({ ok: health.ok, status: health.status }));
       } catch (err) {
@@ -127,7 +148,7 @@ const server = createServer(async (req, res) => {
 
     const relPath = url.pathname === "/" ? "index.html" : url.pathname.replace(/^\/+/, "");
     const safePath = resolve(__dirname, relPath);
-    if (!safePath.startsWith(__dirname)) {
+    if (safePath !== __dirname && !safePath.startsWith(__dirname + sep)) {
       res.writeHead(403);
       res.end("Forbidden");
       return;
@@ -140,7 +161,8 @@ const server = createServer(async (req, res) => {
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code === "ENOENT" ? 404 : 500;
     res.writeHead(code, { "Content-Type": "text/plain; charset=utf-8" });
-    res.end(code === 404 ? "Not found" : `Server error: ${(err as Error).message}`);
+    if (code === 500) console.error(err);
+    res.end(code === 404 ? "Not found" : "Server error");
   }
 });
 

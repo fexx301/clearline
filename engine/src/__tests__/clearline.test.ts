@@ -466,6 +466,36 @@ test("Admission gate rejects zero/negative amounts, self-payments, and duplicate
   const dupRes = admitObligationTicket(valid, byAddr, [valid]);
   assert.equal(dupRes.ok, false);
   if (!dupRes.ok) assert.equal(dupRes.code, "INVALID_TICKET");
+
+  // Signed expiry is enforced at admission
+  const expiredRes = admitObligationTicket({ ...valid, expiryUnix: 1_000 }, byAddr, [], undefined, 2_000);
+  assert.equal(expiredRes.ok, false);
+  if (!expiredRes.ok) assert.equal(expiredRes.code, "INVALID_TICKET");
+
+  // Only unique tickets in a terminal state can be netted or published
+  const epoch = buildCyclicAuditEpoch(1, 1_800_000_000);
+  assert.throws(() => computeMultilateralNetting(1, [...epoch.tickets, { ...epoch.tickets[0], status: "PENDING", id: "T99" }]), /PENDING/);
+  assert.throws(() => computeMultilateralNetting(1, [...epoch.tickets, epoch.tickets[0]]), /Duplicate ticket id T01/);
+  const completenessBase = {
+    epochId: 1,
+    participantAddress: epoch.operators[0].address,
+    heldReceipts: epoch.ledger.getReceiptsFor(epoch.operators[0].address),
+    committedEpochRoot: epoch.netting.epochRoot,
+    committedExcludedRoot: epoch.netting.excludedRoot,
+  };
+  const dupBundle = verifyEpochCompleteness({ ...completenessBase, publishedTickets: [...epoch.tickets, epoch.tickets[0]] });
+  assert.equal(dupBundle.ok, false);
+  if (!dupBundle.ok) assert.equal(dupBundle.code, "INVALID_TICKET");
+
+  // An exclusion must name the SLA rule it failed
+  const vague = epoch.tickets.map((t) => (t.id === "T23" ? { ...t, disputeReason: "bad" } : t));
+  const vagueRes = verifyEpochCompleteness({ ...completenessBase, publishedTickets: vague });
+  assert.equal(vagueRes.ok, false);
+  if (!vagueRes.ok) assert.match(vagueRes.reason, /SLA dispute reason/);
+
+  // Terminal tickets are immutable in the ledger
+  assert.throws(() => epoch.ledger.disputeTicket("T01", "SLA_LATE: after the fact"), /already FINALIZED/);
+  assert.throws(() => epoch.ledger.finalizeTicket("T23"), /already DISPUTED/);
 });
 
 test("Per-operator ticket signature proves clearinghouse cannot forge or inflate any operator's bill", async () => {

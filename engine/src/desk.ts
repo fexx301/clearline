@@ -175,7 +175,7 @@ export function buildCyclicAuditEpoch(
     if (finalStatus === "FINALIZED") {
       ledger.finalizeTicket(id);
     } else {
-      ledger.disputeTicket(id, disputeReason ?? "SLA_FAILED");
+      ledger.disputeTicket(id, disputeReason ?? "SLA_FAILED: no reason recorded");
     }
   }
 

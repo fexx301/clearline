@@ -19,7 +19,10 @@ export interface VendorLiveFinding {
 
 export interface VeriCheckSlaAudit {
   ticketId: string;
-  verdict: "FINALIZED" | "DISPUTED";
+  /** UNVERIFIED: live data was missing; CONTRADICTED: live data disagrees with the scripted disposition. */
+  verdict: "FINALIZED" | "DISPUTED" | "UNVERIFIED" | "CONTRADICTED";
+  /** Whether the verdict rests on what was observed live, or on a scripted demo input. */
+  basis: "live-observation" | "simulated-input";
   predicate: string;
   observed: string;
   action: string;
@@ -69,10 +72,16 @@ export async function runLiveFiveWalletAudit(options?: {
   const blockAgeSec = Math.max(0, nowUnix - snap.blockTimestampUnix);
   const epoch = buildCyclicAuditEpoch(epochId, nowUnix);
 
-  const hasTransferFn =
-    snap.targetAbiFunctionNames.length === 0 || snap.targetAbiFunctionNames.includes("transfer");
+  // An empty ABI means Blockscout returned nothing: that is missing evidence, never confirmation.
+  const abiLoaded = snap.targetAbiFunctionNames.length > 0;
+  const hasTransferFn = abiLoaded && snap.targetAbiFunctionNames.includes("transfer");
   const fakeSelectorName = "emergencyBackdoorMint";
   const hasFakeFn = snap.targetAbiFunctionNames.includes(fakeSelectorName);
+  const headFresh = blockAgeSec <= 60;
+
+  // T01..T22 and T24 are checked against live data; T23's 642s lag is a scripted stale payload.
+  const validVerdict: VeriCheckSlaAudit["verdict"] = headFresh && hasTransferFn ? "FINALIZED" : "UNVERIFIED";
+  const t24Verdict: VeriCheckSlaAudit["verdict"] = !abiLoaded ? "UNVERIFIED" : hasFakeFn ? "CONTRADICTED" : "DISPUTED";
 
   const vendorFindings: VendorLiveFinding[] = [
     {
@@ -123,7 +132,10 @@ export async function runLiveFiveWalletAudit(options?: {
       operatorLabel: "VeriCheck Compliance",
       role: "Simulated SLA-verifier wallet (deterministic freshness & ABI schema checks)",
       source: "Deterministic SLA Validator against live Blockscout + RPC",
-      summary: `Validated 22/24 deliverables against live chain head #${snap.blockNumber.toLocaleString()} and live Blockscout ABI; struck T23 (stale block lag 642s > 30s) and T24 (hallucinated '${fakeSelectorName}' absent from live ABI) BEFORE settlement.`,
+      summary:
+        `Checked 22 deliverables against live head #${snap.blockNumber.toLocaleString()} (${blockAgeSec}s old) and the live Blockscout ABI: ${validVerdict === "FINALIZED" ? "confirmed" : "could not confirm (live data missing or stale)"}. ` +
+        `T24's '${fakeSelectorName}' is ${!abiLoaded ? "unverifiable (ABI not loaded)" : hasFakeFn ? "PRESENT in the live ABI, contradicting the strike" : "absent from the live ABI, so it stays struck"}. ` +
+        `T23's 642s lag is a scripted stale payload (demo input, not a live observation).`,
       metrics: {
         validDeliverables: epoch.netting.validCount,
         struckDeliverables: epoch.netting.disputedCount,
@@ -149,23 +161,28 @@ export async function runLiveFiveWalletAudit(options?: {
   const slaAuditSpotChecks: VeriCheckSlaAudit[] = [
     {
       ticketId: "T01..T22",
-      verdict: "FINALIZED",
+      verdict: validVerdict,
+      basis: "live-observation",
       predicate: "freshness <= 60s AND ABI selectors verified on Blockscout",
-      observed: `Live block #${snap.blockNumber.toLocaleString()} (${blockAgeSec}s old), transfer() confirmed in live ABI`,
-      action: "Included in canonical epochRoot",
+      observed: `Live block #${snap.blockNumber.toLocaleString()} (${blockAgeSec}s old); transfer() ${!abiLoaded ? "unverifiable (ABI not loaded)" : hasTransferFn ? "present in live ABI" : "ABSENT from live ABI"}`,
+      action: validVerdict === "FINALIZED" ? "Included in canonical epochRoot" : "Live confirmation unavailable; demo epoch still uses its scripted dispositions",
     },
     {
       ticketId: "T23",
       verdict: "DISPUTED",
+      basis: "simulated-input",
       predicate: "SLA_STALE_BLOCK: blockTimestamp lag <= 30s",
-      observed: `Injected stale payload lagged live block #${snap.blockNumber.toLocaleString()} by 642s`,
+      observed: "Scripted stale payload: its timestamp is set 642s behind the head it claims (demo input, not a live observation)",
       action: "Struck pre-settlement ($0.0175 saved; hash committed to excludedRoot)",
     },
     {
       ticketId: "T24",
-      verdict: "DISPUTED",
+      verdict: t24Verdict,
+      basis: "live-observation",
       predicate: "SLA_SCHEMA_MISMATCH: claimed method must exist in live Blockscout ABI",
-      observed: `Claimed '${fakeSelectorName}' not in live ${snap.targetContractName} ABI (present=${hasFakeFn})`,
+      observed: !abiLoaded
+        ? `Live ${snap.targetContractName} ABI not loaded; cannot confirm '${fakeSelectorName}' is absent`
+        : `Claimed '${fakeSelectorName}' ${hasFakeFn ? "IS" : "is not"} in the live ${snap.targetContractName} ABI`,
       action: "Struck pre-settlement ($0.0145 saved; hash committed to excludedRoot)",
     },
   ];
@@ -191,7 +208,7 @@ export async function runLiveFiveWalletAudit(options?: {
   const report: LiveDeskRunReport = {
     generatedAtIso: new Date().toISOString(),
     honestDisclosure:
-      "5 separate operator wallets, run by us to simulate independent vendors; the chain data each agent reads (HashKey Chain 177 RPC, Blockscout, HSKSwap) is real and live.",
+      "5 separate operator wallets, run by us to simulate independent vendors; the chain data each agent reads (HashKey Chain 177 RPC, Blockscout, HSKSwap) is real and live. The epoch's ticket dispositions are scripted demo inputs; VeriCheck re-checks them against live data and reports UNVERIFIED or CONTRADICTED when live data disagrees.",
     liveChainSnapshot: snap,
     vendorFindings,
     slaAuditSpotChecks,

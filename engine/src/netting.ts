@@ -45,6 +45,15 @@ export function computeMultilateralNetting(
   creditorProofs: Map<string, MerkleLeafProof>;
 } {
   const epochTickets = tickets.filter((t) => t.epochId === epochId);
+  // Only unique tickets in a terminal state can be netted: a PENDING ticket is not yet payable.
+  const seen = new Set<string>();
+  for (const t of epochTickets) {
+    if (seen.has(t.id)) throw new Error(`Duplicate ticket id ${t.id} in epoch #${epochId}`);
+    seen.add(t.id);
+    if (t.status !== "FINALIZED" && t.status !== "DISPUTED") {
+      throw new Error(`Ticket ${t.id} is ${t.status}; only FINALIZED or DISPUTED tickets can be netted`);
+    }
+  }
 
   const valid = epochTickets
     .filter((t) => t.status !== "DISPUTED")
