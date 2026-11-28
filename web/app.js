@@ -287,6 +287,12 @@ async function recomputeEpochState() {
   const rootEl = document.getElementById("epochRootVal");
   const excEl = document.getElementById("excludedRootVal");
   if (rootEl) rootEl.textContent = state.epochRoot;
+  const rootKindEl = document.getElementById("epochRootKind");
+  if (rootKindEl) {
+    rootKindEl.innerHTML = state.judgeOp?.signedTickets.length
+      ? "Browser preview: SHA-256 digest of all valid tickets (engine Merkle root covers the 5-wallet epoch)"
+      : "SHA-256 Merkle root (<code class=\"inline-code\">epochRoot</code>)";
+  }
   if (excEl) excEl.textContent = state.excludedRoot;
 
   const ledgerSum = document.getElementById("ledgerSummaryLabel");
@@ -483,7 +489,7 @@ async function createBrowserOperator() {
 
   document.getElementById("joinInitialActions").classList.add("hidden");
   document.getElementById("joinWorkspace").classList.remove("hidden");
-  document.getElementById("judgeAddressLabel").textContent = `${addressHex} (${cryptoMode})`;
+  document.getElementById("judgeAddressLabel").textContent = `Browser key ID ${addressHex} (${cryptoMode})`;
   document.getElementById("forgeJudgeTicketBtn").disabled = true;
   const banner = document.getElementById("judgeStatusBanner");
   banner.className = "refusal-banner ok";
@@ -519,6 +525,18 @@ async function handleSignJudgeTicket() {
   const ticketNum = 25 + state.judgeOp.signedTickets.length;
   const id = `T${ticketNum}`;
   const payeeLabel = opById(payeeId)?.label ?? payeeId;
+
+  const judgeCapRaw = 4 * 50000; // same 25% deposit rule as the engine: $0.05 backs up to $0.20
+  const projectedDebitRaw = state.judgeOp.signedTickets.reduce((acc, t) => acc + t.amountRaw, 0) + amountRaw;
+  if (projectedDebitRaw > judgeCapRaw) {
+    const capBanner = document.getElementById("judgeStatusBanner");
+    capBanner.className = "refusal-banner";
+    capBanner.innerHTML =
+      `<strong>REJECTED (MARGIN_CAP_EXCEEDED):</strong> This ticket would raise your net debt to ` +
+      `<code class="inline-code">${fmtUsd(projectedDebitRaw)}</code>, above the <code class="inline-code">${fmtUsd(judgeCapRaw)}</code> ` +
+      `cap your <code class="inline-code">${fmtUsd(50000)}</code> deposit allows. Nothing was added to the netting.`;
+    return;
+  }
 
   const canonicalPayload = JSON.stringify({
     domain: "Clearline.ObligationTicket.v1",
@@ -1448,7 +1466,7 @@ function renderPlayground() {
       field: "Operator ticket ECDSA signature",
       expected: "Valid signature from ticket.payer's private key",
       observed: "Clearinghouse altered amountRaw or signed with its own key",
-      msg: "Every ticket is verified cryptographically against its payer's address—even if the clearinghouse runs the coordinator, it cannot forge or inflate any operator's bill. Test it live above by joining as Operator #6.",
+      msg: "The signed admission path checks each ticket against its payer's key, so a coordinator cannot forge or inflate an operator's bill. The 24 demo tickets come from our 5 simulated wallets; sign one yourself above as Operator #6.",
     },
     clean: {
       badge: "Pass: exact quote verified",

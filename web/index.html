@@ -230,7 +230,7 @@
               <div class="root-box">
                 <div class="root-row">
                   <span class="text-xs strong">Tamper-proof receipt of the day&rsquo;s bills</span>
-                  <span class="muted text-xs">SHA-256 Merkle root (<code class="inline-code">epochRoot</code>)</span>
+                  <span class="muted text-xs" id="epochRootKind">SHA-256 Merkle root (<code class="inline-code">epochRoot</code>)</span>
                   <code class="mono text-xs" id="epochRootVal">Computing...</code>
                 </div>
                 <div class="root-row">
@@ -251,7 +251,7 @@
               <div>
                 <h3>Prove the clearinghouse can&rsquo;t fake your bill: join as operator #6</h3>
                 <p class="muted text-sm no-margin">
-                  Generates a non-extractable ECDSA key right in your browser (no wallet extension needed). Sign a
+                  Generates a signing key right in your browser (no wallet extension needed). Sign a
                   ticket to add yourself live to the graph and receipt&mdash;then let the clearinghouse try to forge
                   your bill.
                 </p>
@@ -732,7 +732,7 @@
               <span class="badge badge-emerald">12 / 12 Engine pass</span>
               <h3>Clearing engine &amp; HSP client</h3>
               <ul class="evidence-list">
-                <li><strong>Independent ticket signatures &amp; anti-omission:</strong> Per-operator signatures block forged bills (<code class="inline-code">FORGED_TICKET_SIGNATURE</code>); 1,000 random shuffles produce identical <code class="inline-code">epochRoot</code>; hash-chained receipts catch dropped bills (<code class="inline-code">TICKET_OMITTED_FROM_EPOCH</code>).</li>
+                <li><strong>Independent ticket signatures &amp; anti-omission:</strong> the signed admission path refuses tickets not signed by their payer (<code class="inline-code">FORGED_TICKET_SIGNATURE</code>); 1,000 random shuffles produce identical <code class="inline-code">epochRoot</code>; hash-chained receipts catch dropped bills (<code class="inline-code">TICKET_OMITTED_FROM_EPOCH</code>).</li>
                 <li><strong>Serialized reservations &amp; auto-throttle:</strong> Monotonic <code class="inline-code">debtorSeq</code> blocks concurrent double-booking (<code class="inline-code">CONCURRENT_CAPACITY_CONFLICT</code>), invalid tickets, and post-default depletion (<code class="inline-code">COVER1_POOL_UNDERFUNDED</code>).</li>
                 <li><strong>HSP EIP-3009 &amp; Permit2 compliance:</strong> Strict 8-tool MCP handshake, viem EIP-712 signing &amp; self-verification, Permit2/EIP-3009 firewall, <code class="inline-code">30043</code> re-quote loop, creditor reconciliation.</li>
               </ul>

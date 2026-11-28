@@ -475,4 +475,13 @@ test("Per-operator ticket signature proves clearinghouse cannot forge or inflate
   const forgedRes = await verifyObligationTicketSignature(forged);
   assert.equal(forgedRes.ok, false);
   if (!forgedRes.ok) assert.equal(forgedRes.code, "FORGED_TICKET_SIGNATURE");
+
+  // Signed admission path: ledger refuses the forged ticket and admits the authentic one
+  const ledger = new CapacityReservationLedger(buildSimulatedOperators({ desk: operatorKey.address }));
+  const refused = await ledger.reserveAndAdmitSigned(forged, 1);
+  assert.equal(refused.ok, false);
+  if (!refused.ok) assert.equal(refused.code, "FORGED_TICKET_SIGNATURE");
+  assert.equal(ledger.getTickets().length, 0);
+  const admitted = await ledger.reserveAndAdmitSigned(authentic, 1);
+  assert.equal(admitted.ok, true);
 });

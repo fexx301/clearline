@@ -1,4 +1,5 @@
 import { hashCanonical } from "./canonical.ts";
+import { type SignedObligationTicket, verifyObligationTicketSignature } from "./ticketAuth.ts";
 import type { AdmissionReceipt, HexAddress, HexHash, ObligationTicket, OperatorProfile, Verdict } from "./types.ts";
 
 export const MARGIN_MULTIPLIER = 4n; // 25% reusable Initial Margin bond: $0.05 bond backs up to $0.20 net clearing.
@@ -301,6 +302,17 @@ export class CapacityReservationLedger {
     this.receipts.push(receipt);
 
     return { ok: true, data: { snapshot: admission.data, receipt } };
+  }
+
+  /** Signed admission path: refuses any ticket not signed by its own payer (FORGED_TICKET_SIGNATURE), then reserves capacity. */
+  public async reserveAndAdmitSigned(
+    signed: SignedObligationTicket,
+    debtorSeq: number,
+    nowUnix?: number,
+  ): Promise<Verdict<{ snapshot: MarginSnapshot; receipt: AdmissionReceipt }>> {
+    const auth = await verifyObligationTicketSignature(signed);
+    if (!auth.ok) return auth;
+    return this.reserveAndAdmit(signed.ticket, debtorSeq, nowUnix);
   }
 
   public finalizeTicket(ticketId: string): void {
