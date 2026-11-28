@@ -1,0 +1,38 @@
+# Limits, Trust Assumptions & Failure Modes
+
+Clearline is built to make its guarantees—and the exact edges of those guarantees—auditable without reading between the lines.
+
+## What Clearline Does (and Does Not) Prove Today
+
+1. **Simulated 5-wallet operator mesh vs. independent production operators:**
+   - The 5 demo wallets (`Desk Broker`, `AuditScan Labs`, `DepthSight Quant`, `ChainFeed Index`, `VeriCheck Compliance`) are operated by us to simulate independent vendors. The blockchain data those agents read from HashKey Chain Mainnet (`177`) RPC, Blockscout, and HSKSwap is real and live.
+   - To prove the cryptographic property that matters—that the clearinghouse cannot forge or inflate an operator's bill—`CapacityReservationLedger.reserveAndAdmitSigned()` verifies per-ticket ECDSA signatures, and the Judge Console's **Join as 6th operator** feature lets any visitor generate a non-extractable WebCrypto ECDSA P-256 key in their own browser, sign a ticket live, and observe `FORGED_TICKET_SIGNATURE` on tampering.
+   - Note on browser preview digest: adding Operator #6 in the browser computes a live SHA-256 preview digest over the modified ticket set; the canonical binary Merkle root (`epochRoot`) for the 5-wallet audit epoch is computed in `engine/src/canonical.ts`.
+
+2. **Pending live HSP QA & Mainnet `177` receipts (explicit status):**
+   - All settlement math (`654000` attempted, `32000` struck, `622000` valid, `182000` net) is verified today against **real HashKey Chain Mainnet (`177`) USDT and USDC.e** in a live Foundry mainnet fork (`ClearlineMainnetFork.t.sol`).
+   - Live attributed HSP QA payment receipts (`merchant_name: "Clearline"`, `attribution_verified: true`) are gated on Cloudflare IP allowlisting for static egress IP `35.172.8.17` on `mcp-qa.hashkeymerchant.com`. Until that allowlist clears and live deployments execute, the Judge Console's HSP checkout explicitly labels itself **`QA simulation · awaiting IP allowlist`** and never fabricates transaction hashes.
+
+3. **Cover-1 vs. catastrophic multi-member defaults (`> Cover-1`):**
+   - The shared safety fund is sized for **Cover-1** (100% creditor payout when the largest single net debtor defaults: `$0.0500` bond + `$0.1320` fund = `$0.1820`).
+   - If two or more large debtors default simultaneously in the same epoch and combined shortfalls exceed Tier 1 + Tier 2, **Tier 3 pro-rata loss allocation** activates automatically in `settleEpoch()` so every creditor receives the exact pro-rata share of available funds, while honest members' 25% deposits remain 100% untouched.
+   - After a Cover-1 default drains the shared safety fund (`$0.1500 → $0.0180`), `ClearlineClearinghouse.openEpoch()` and `maxNetDebitOf()` automatically throttle Round 2 max net debt (`$0.2000 → $0.0680`) until operators replenish the fund.
+
+4. **Coordinator liveness vs. safety:**
+   - The clearinghouse coordinator cannot steal funds, forge operator tickets (`FORGED_TICKET_SIGNATURE`), swap `pay_to` (`CART_MANDATE_TAMPERED`), or silently drop an accepted bill (`TICKET_OMITTED_FROM_EPOCH`).
+   - However, in v1 a single coordinator opens epochs on-chain (`onlyCoordinator`). If the coordinator goes offline permanently, open epochs still resolve permissionlessly via `sweepDebtor()`, `liquidateDefault()`, and `settleEpoch()`, and members can withdraw deposits once `openEpochCount == 0`. Permissionless decentralized epoch opening is out of scope for this hackathon build.
+
+5. **Scale projections vs. real micro-scale receipts:**
+   - The console's `×10,000` and `×1,000,000` toggle is a **linear arithmetic projection** illustrating how multilateral netting percentages and the `2 approvals per net debtor` property hold at institutional scale. Real settlement quotes (`#hsp-checkout`) and on-chain receipts always stay at exact micro-scale raw units (`182000` = `$0.1820`), never rounded or scaled.
+
+---
+
+## Dependencies & Outage Matrix
+
+| Dependency | Used for | What happens if it is down or slow |
+|---|---|---|
+| **HashKey Chain Mainnet (`177`) RPC** (`https://mainnet.hsk.xyz`) | Live block head, gas price, USDT `totalSupply`, HSKSwap `slot0`, on-chain settlement/fork tests | Judge Console falls back to cached snapshot and marks pill `Offline Snapshot`; `scripts/review.sh` skips live fork test with a clear note while all offline engine & Foundry invariant tests still run and enforce refusals. |
+| **HashKey Blockscout API** (`https://hashkey.blockscout.com/api/v2`) | Live contract verification status and 21-function USDT ABI lookup for `AuditScan Labs` / `VeriCheck` | Console displays `Verification unavailable` instead of fabricating a verified badge; local clearing math is unaffected. |
+| **HSP MCP Server** (`mcp-qa.hashkeymerchant.com`) | 8-tool Agentic Payment flow (`create_order` → `prepare_payment` → `finalize_payment` → `submit_payment` → `query_payment`) | `probe:hsp` reports exact HTTP status (currently Cloudflare `403` pending IP allowlist). If a quote expires mid-flow (`30043`), `settleRunner.ts` automatically re-quotes up to 3 times. Epoch `settlementDeadline` must include a generous relayer-outage buffer before `liquidateDefault()` is callable so transient relayer downtime is never confused with willful debtor default. |
+| **HSP `query_payment` TTL (15–40 min)** | Polling `payment-safe` and `payment-finalized` | `settleRunner.ts` strictly separates `payment-safe` from `payment-finalized` and only sweeps/settles after full confirmation. Permanent clearing receipts are emitted and stored on-chain in `ClearlineClearinghouse.sol`, surviving HSP's short TTL. |
+| **Caddy + AWS EC2 (`35.172.8.17` / `35-172-8-17.sslip.io`)** | Hosted HTTPS Judge Console + static egress IP for HSP allowlisting | If the hosted server is unreachable, judges can run the exact same console locally in 1 command (`cd web && npm run serve`) with zero external dependencies. |
