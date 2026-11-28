@@ -371,6 +371,51 @@ contract ClearlineClearinghouseTest is TestBase {
         ClearlineReceiver(receiver).sweep(address(token));
     }
 
+    /// @notice Security regression: non-participating member CANNOT withdraw Default Fund while ANY epoch is open
+    ///         (prevents mid-epoch Cover-1 rug-pull), and voluntary freezeSelf() still allows clean margin exit once settled.
+    function test_security_DefaultFundLockedMidEpoch_And_FreezeSelfCanExit() public {
+        // Open epoch involving ONLY deskBroker -> auditScan (veriCheck has lockedEpochs == 0)
+        ClearlineClearinghouse.LegInput[] memory debtors = new ClearlineClearinghouse.LegInput[](1);
+        debtors[0] = ClearlineClearinghouse.LegInput({account: deskBroker, amount: 182_000});
+        ClearlineClearinghouse.LegInput[] memory creditors = new ClearlineClearinghouse.LegInput[](1);
+        creditors[0] = ClearlineClearinghouse.LegInput({account: auditScan, amount: 182_000});
+
+        vm.prank(coordinator);
+        uint256 epId = ch.openEpoch(
+            keccak256("mid-epoch-lock"), bytes32(0), debtors, creditors, uint64(block.timestamp + 60), true
+        );
+        assertEq(ch.openEpochCount(), 1, "openEpochCount tracked");
+        assertEq(ch.lockedEpochs(veriCheck), 0, "veriCheck is not in this epoch");
+
+        // Even though veriCheck is not in epId, it MUST NOT drain the Cover-1 Default Fund mid-epoch!
+        vm.prank(veriCheck);
+        vm.expectRevert(abi.encodeWithSelector(ClearlineClearinghouse.DefaultFundLockedWhileEpochsOpen.selector, 1));
+        ch.withdrawDefaultFund(DF_SHARE);
+
+        // Premature sweepDebtor with insufficient balance reverts cleanly without losing funds
+        address receiver = ch.predictDebtorReceiver(epId, deskBroker);
+        vm.prank(deskBroker);
+        token.transfer(receiver, 50_000);
+        vm.expectRevert(abi.encodeWithSelector(ClearlineClearinghouse.InsufficientHSPDeposit.selector, 182_000, 50_000));
+        ch.sweepDebtor(epId, deskBroker);
+        assertEq(token.balanceOf(receiver), 50_000, "partial deposit safely intact in receiver after failed sweep");
+
+        // Top up remaining 132_000, sweep and settle -> openEpochCount returns to 0 -> veriCheck can withdraw DF & freezeSelf can withdraw bond
+        vm.prank(deskBroker);
+        token.transfer(receiver, 132_000);
+        ch.sweepDebtor(epId, deskBroker);
+        ch.settleEpoch(epId);
+        assertEq(ch.openEpochCount(), 0, "openEpochCount back to 0");
+
+        vm.startPrank(veriCheck);
+        ch.freezeSelf();
+        ch.withdrawDefaultFund(DF_SHARE);
+        ch.withdrawInitialMargin(BOND);
+        vm.stopPrank();
+        assertEq(ch.initialMargin(veriCheck), 0, "self-frozen member exited cleanly");
+        assertEq(ch.defaultFundBalanceOf(veriCheck), 0, "DF share withdrawn cleanly after epoch close");
+    }
+
     /// @notice Fuzz test: Cover-1 default waterfall conservation for any valid debtor net debit within 4x bond.
     function testFuzz_cover1DefaultWaterfall(uint256 netDebit, uint256 partialPaid) public {
         netDebit = (netDebit % (BOND * 4)) + 1; // 1 .. 200_000

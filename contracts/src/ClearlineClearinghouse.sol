@@ -99,6 +99,7 @@ contract ClearlineClearinghouse {
     // -------------------------------------------------------------------------
 
     uint256 public nextEpochId = 1;
+    uint256 public openEpochCount;
     mapping(uint256 => Epoch) public epochs;
     mapping(uint256 => DebtorLeg[]) internal _epochDebtors;
     mapping(uint256 => CreditorLeg[]) internal _epochCreditors;
@@ -161,6 +162,7 @@ contract ClearlineClearinghouse {
     error OnlyCoordinator();
     error MemberIsFrozen(address member);
     error MemberHasOpenEpochs(address member, uint256 count);
+    error DefaultFundLockedWhileEpochsOpen(uint256 openEpochs);
     error InsufficientBalance();
     error InvalidEpoch();
     error EmptyLegs();
@@ -259,9 +261,11 @@ contract ClearlineClearinghouse {
         emit DefaultFundDeposited(msg.sender, amount, shares, totalDefaultFund);
     }
 
-    /// @notice Withdraw a member's pro-rata share of the remaining Mutualized Default Fund when no epochs are open.
+    /// @notice Withdraw a member's pro-rata share of the remaining Mutualized Default Fund once NO epochs are open.
+    ///         Global openEpochCount lock prevents mid-epoch Cover-1 pool drain by non-participating members.
     function withdrawDefaultFund(uint256 shares) external nonReentrant {
         if (shares == 0) revert ZeroAmount();
+        if (openEpochCount != 0) revert DefaultFundLockedWhileEpochsOpen(openEpochCount);
         if (lockedEpochs[msg.sender] != 0) revert MemberHasOpenEpochs(msg.sender, lockedEpochs[msg.sender]);
         uint256 currentShares = _effectiveDefaultFundShares(msg.sender);
         if (currentShares < shares) revert InsufficientBalance();
@@ -334,6 +338,7 @@ contract ClearlineClearinghouse {
         if (settlementDeadline <= block.timestamp) revert DeadlineInPast();
 
         epochId = nextEpochId++;
+        openEpochCount += 1;
 
         (uint256 totalDebits, uint256 maxSingleUncovered) = _registerDebtors(epochId, debtors);
         uint256 totalCredits = _registerCreditors(epochId, debtors, creditors, enforceAllowlist);
@@ -610,6 +615,7 @@ contract ClearlineClearinghouse {
         }
 
         ep.settled = true;
+        openEpochCount -= 1;
 
         // Unlock all debtors.
         DebtorLeg[] storage debtors = _epochDebtors[epochId];
@@ -636,9 +642,19 @@ contract ClearlineClearinghouse {
             emit CreditorPaid(epochId, cLeg.creditor, cLeg.amount, payout);
         }
 
-        // Route any sub-wei pro-rata rounding dust into the Default Fund so zero tokens are ever stranded.
+        // Route any sub-wei pro-rata rounding dust cleanly:
+        // if active Default Fund shares exist, accrue dust to the fund; if the fund was wiped out
+        // (totalDefaultFundShares == 0), credit the 1-3 wei dust to the last creditor so zero tokens strand.
         if (ep.fundedAmount > totalPaidOut) {
-            totalDefaultFund += (ep.fundedAmount - totalPaidOut);
+            uint256 dust = ep.fundedAmount - totalPaidOut;
+            if (totalDefaultFundShares > 0) {
+                totalDefaultFund += dust;
+            } else {
+                CreditorLeg storage lastCred = creditors[creditors.length - 1];
+                lastCred.paidOut += dust;
+                totalPaidOut += dust;
+                token.safeTransfer(lastCred.creditor, dust);
+            }
         }
 
         emit EpochSettled(epochId, ep.epochRoot, ep.totalNetVolume, totalPaidOut, ep.uncoveredShortfall);

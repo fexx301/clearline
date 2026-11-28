@@ -256,4 +256,12 @@ contract ClearlineInvariantTest is TestBase {
             }
         }
     }
+
+    /// @notice Zero stranded default-fund tokens: if shares == 0 then totalDefaultFund == 0, and openEpochCount matches openEpochIds.
+    function invariant_defaultFundAccountingAndEpochCount() public view {
+        assertEq(ch.openEpochCount(), handler.openEpochCount(), "OPEN_EPOCH_COUNT_MISMATCH");
+        if (ch.totalDefaultFundShares() == 0) {
+            assertEq(ch.totalDefaultFund(), 0, "STRANDED_DF_TOKENS_WITH_ZERO_SHARES");
+        }
+    }
 }
