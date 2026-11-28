@@ -1,17 +1,17 @@
 {
-  "generatedAtIso": "2026-11-28T07:11:01.560Z",
-  "honestDisclosure": "5 separate operator wallets, run by us to simulate independent vendors; the chain data each agent reads (HashKey Chain 177 RPC, Blockscout, HSKSwap) is real and live.",
+  "generatedAtIso": "2026-11-28T14:17:56.592Z",
+  "honestDisclosure": "5 separate operator wallets, run by us to simulate independent vendors; the chain data each agent reads (HashKey Chain 177 RPC, Blockscout, HSKSwap) is real and live. The epoch's ticket dispositions are scripted demo inputs; VeriCheck re-checks them against live data and reports UNVERIFIED or CONTRADICTED when live data disagrees.",
   "liveChainSnapshot": {
-    "fetchedAtIso": "2026-11-28T07:11:01.534Z",
+    "fetchedAtIso": "2026-11-28T14:17:56.569Z",
     "chainId": 177,
-    "blockNumber": 30751362,
-    "blockTimestampUnix": 1795849859,
+    "blockNumber": 30764170,
+    "blockTimestampUnix": 1795875475,
     "gasPriceGwei": 500,
-    "whskSpotPriceUsdt": 0.079385,
-    "poolTick": -301660,
+    "whskSpotPriceUsdt": 0.079701,
+    "poolTick": -301620,
     "poolLiquidityRaw": "1475813786831558685",
-    "poolUsdtReserveFormatted": 415877.06,
-    "poolWhskReserveFormatted": 5239651.07,
+    "poolUsdtReserveFormatted": 416707.96,
+    "poolWhskReserveFormatted": 5229236.52,
     "usdtTotalSupplyFormatted": 1172801.28,
     "usdcTotalSupplyFormatted": 1799.5,
     "hspProdRelayerNonce": 128,
@@ -49,10 +49,10 @@
       "operatorLabel": "ChainFeed Index",
       "role": "Simulated data-vendor wallet (reads live HashKey Chain 177 RPC)",
       "source": "https://mainnet.hsk.xyz",
-      "summary": "Indexed HashKey Chain 177 head #30,751,362 (2s old, 500 gwei), live USDT supply $1,172,801.28, USDC.e supply $1,799.5, and 128 live HSP prod relayer txs.",
+      "summary": "Indexed HashKey Chain 177 head #30,764,170 (1s old, 500 gwei), live USDT supply $1,172,801.28, USDC.e supply $1,799.5, and 128 live HSP prod relayer txs.",
       "metrics": {
-        "blockNumber": 30751362,
-        "blockAgeSec": 2,
+        "blockNumber": 30764170,
+        "blockAgeSec": 1,
         "gasPriceGwei": 500,
         "usdtSupply": 1172801.28,
         "usdcSupply": 1799.5,
@@ -78,12 +78,12 @@
       "operatorLabel": "DepthSight Quant",
       "role": "Simulated liquidity-vendor wallet (reads live HSKSwap WHSK/USDT pool)",
       "source": "HSKSwap V3 Pool 0x4ff515761864e7838B0AdB8b5b2B8B7A068905dC",
-      "summary": "Live WHSK/USDT 0.3% pool at tick -301660 ($0.0794/WHSK), reserves 5,239,651.07 WHSK + $415,877.06 USDT.",
+      "summary": "Live WHSK/USDT 0.3% pool at tick -301620 ($0.0797/WHSK), reserves 5,229,236.52 WHSK + $416,707.96 USDT.",
       "metrics": {
-        "whskSpotUsdt": 0.079385,
-        "poolTick": -301660,
-        "poolUsdtReserve": 415877.06,
-        "poolWhskReserve": 5239651.07,
+        "whskSpotUsdt": 0.079701,
+        "poolTick": -301620,
+        "poolUsdtReserve": 416707.96,
+        "poolWhskReserve": 5229236.52,
         "liquidityRaw": "1475813786831558685"
       }
     },
@@ -92,11 +92,11 @@
       "operatorLabel": "VeriCheck Compliance",
       "role": "Simulated SLA-verifier wallet (deterministic freshness & ABI schema checks)",
       "source": "Deterministic SLA Validator against live Blockscout + RPC",
-      "summary": "Validated 22/24 deliverables against live chain head #30,751,362 and live Blockscout ABI; struck T23 (stale block lag 642s > 30s) and T24 (hallucinated 'emergencyBackdoorMint' absent from live ABI) BEFORE settlement.",
+      "summary": "Checked 22 deliverables against live head #30,764,170 (1s old) and the live Blockscout ABI: confirmed. T24's 'emergencyBackdoorMint' is absent from the live ABI, so it stays struck. T23's 642s lag is a scripted stale payload (demo input, not a live observation).",
       "metrics": {
         "validDeliverables": 22,
         "struckDeliverables": 2,
-        "liveHeadAgeSec": 2,
+        "liveHeadAgeSec": 1,
         "hallucinatedMethodExistsOnChain": false
       }
     },
@@ -118,22 +118,25 @@
     {
       "ticketId": "T01..T22",
       "verdict": "FINALIZED",
+      "basis": "live-observation",
       "predicate": "freshness <= 60s AND ABI selectors verified on Blockscout",
-      "observed": "Live block #30,751,362 (2s old), transfer() confirmed in live ABI",
+      "observed": "Live block #30,764,170 (1s old); transfer() present in live ABI",
       "action": "Included in canonical epochRoot"
     },
     {
       "ticketId": "T23",
       "verdict": "DISPUTED",
+      "basis": "simulated-input",
       "predicate": "SLA_STALE_BLOCK: blockTimestamp lag <= 30s",
-      "observed": "Injected stale payload lagged live block #30,751,362 by 642s",
+      "observed": "Scripted stale payload: its timestamp is set 642s behind the head it claims (demo input, not a live observation)",
       "action": "Struck pre-settlement ($0.0175 saved; hash committed to excludedRoot)"
     },
     {
       "ticketId": "T24",
       "verdict": "DISPUTED",
+      "basis": "live-observation",
       "predicate": "SLA_SCHEMA_MISMATCH: claimed method must exist in live Blockscout ABI",
-      "observed": "Claimed 'emergencyBackdoorMint' not in live OptimismMintableERC20 ABI (present=false)",
+      "observed": "Claimed 'emergencyBackdoorMint' is not in the live OptimismMintableERC20 ABI",
       "action": "Struck pre-settlement ($0.0145 saved; hash committed to excludedRoot)"
     }
   ],

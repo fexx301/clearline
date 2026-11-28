@@ -32,7 +32,7 @@ Or open the live HTTPS instance directly (no wallet extension required):
 - **`README.md`:** problem framing, architecture diagram, Judge Rubric Map, Claim → Command table, Product Tour, and Empirical HashKey Chain & HSP findings.
 - **`docs/REFUSALS.md`:** every engine refusal code and Solidity custom error mapped to its trigger, enforcement layer, and automated test.
 - **`docs/LIMITS.md`:** explicit scope boundaries, Cover-1 vs. Tier-3 pro-rata rules, and external dependency outage behavior.
-- **`evidence/2026-11-28-live-desk/README.md` & `evidence/live-desk-run.json`:** live 5-wallet Chain `177` audit snapshot (block `#30,751,362`, Blockscout 21-function USDT ABI, live HSKSwap `WHSK/USDT` pool reserves, 5/5 anti-omission checks).
+- **`evidence/2026-11-28-live-desk/README.md` & `evidence/live-desk-run.json`:** live 5-wallet Chain `177` audit snapshot (block `#30,764,170`, Blockscout 21-function USDT ABI, live HSKSwap `WHSK/USDT` pool reserves, 5/5 anti-omission checks).
 
 ## Don't Run During Review
 
