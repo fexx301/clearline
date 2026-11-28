@@ -412,7 +412,7 @@ function renderGraph() {
       svgEl("path", {
         d: `M ${NODE_POS.desk.x + 70} ${NODE_POS.desk.y} L ${HUB_POS.x - 66} ${HUB_POS.y}`,
         fill: "none",
-        stroke: "#0F766E",
+        stroke: "#001BFC",
         "stroke-width": 3,
         "marker-end": "url(#arrowEmerald)",
       }),
@@ -424,7 +424,7 @@ function renderGraph() {
           x: (NODE_POS.desk.x + HUB_POS.x) / 2,
           y: HUB_POS.y - 12,
           "text-anchor": "middle",
-          fill: "#0F5F58",
+          fill: "#0016D1",
           "font-size": 11.5,
           "font-family": "var(--font-mono)",
           "font-weight": 600,
@@ -446,7 +446,7 @@ function renderGraph() {
         svgEl("path", {
           d: quadPath(HUB_POS, target, 0),
           fill: "none",
-          stroke: "#0F766E",
+          stroke: "#001BFC",
           "stroke-width": 2,
           "stroke-dasharray": "4 3",
           "marker-end": "url(#arrowEmerald)",
@@ -461,7 +461,7 @@ function renderGraph() {
             x: lx,
             y: ly,
             "text-anchor": "middle",
-            fill: "#0F5F58",
+            fill: "#0016D1",
             "font-size": 11,
             "font-family": "var(--font-mono)",
             "font-weight": 600,
@@ -479,8 +479,8 @@ function renderGraph() {
         width: 124,
         height: 60,
         rx: 8,
-        fill: "#E6F4F1",
-        stroke: "#0F766E",
+        fill: "#EDF0FF",
+        stroke: "#001BFC",
         "stroke-width": 1.75,
       }),
     );
@@ -491,7 +491,7 @@ function renderGraph() {
           x: HUB_POS.x,
           y: HUB_POS.y - 5,
           "text-anchor": "middle",
-          fill: "#0F5F58",
+          fill: "#0016D1",
           "font-size": 12,
           "font-weight": 700,
         },
@@ -505,7 +505,7 @@ function renderGraph() {
           x: HUB_POS.x,
           y: HUB_POS.y + 13,
           "text-anchor": "middle",
-          fill: "#0F5F58",
+          fill: "#0016D1",
           "font-size": 10.5,
           "font-family": "var(--font-mono)",
         },
@@ -518,7 +518,7 @@ function renderGraph() {
   state.operators.forEach((op) => {
     const pos = NODE_POS[op.id];
     const isDebtor = op.netDeltaRaw < 0;
-    const stroke = state.graphMode === "net" ? (isDebtor ? "#9F2F2D" : "#0F766E") : "#111315";
+    const stroke = state.graphMode === "net" ? (isDebtor ? "#9F2F2D" : "#001BFC") : "#04070C";
     const fill = state.graphMode === "net" && isDebtor ? "#FFF5F5" : "#FFFFFF";
 
     nodesLayer.appendChild(
@@ -540,7 +540,7 @@ function renderGraph() {
           x: pos.x,
           y: pos.y - 4,
           "text-anchor": "middle",
-          fill: "#111315",
+          fill: "#04070C",
           "font-size": 12.5,
           "font-weight": 650,
         },
@@ -554,7 +554,7 @@ function renderGraph() {
           x: pos.x,
           y: pos.y + 14,
           "text-anchor": "middle",
-          fill: isDebtor ? "#9F2F2D" : "#0F5F58",
+          fill: isDebtor ? "#9F2F2D" : "#0016D1",
           "font-size": 11,
           "font-family": "var(--font-mono)",
           "font-weight": 600,

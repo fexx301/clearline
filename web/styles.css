@@ -4,14 +4,14 @@
   --surface-strong: #f1f3f5;
   --border: #e5e7eb;
   --border-strong: #d1d5db;
-  --ink: #111315;
+  --ink: #04070c;
   --ink-secondary: #4b5563;
   --ink-muted: #6b7280;
 
-  --accent: #0f766e;
-  --accent-hover: #115e59;
-  --accent-bg: #e6f4f1;
-  --accent-text: #0f5f58;
+  --accent: #001bfc;
+  --accent-hover: #0015cc;
+  --accent-bg: #edf0ff;
+  --accent-text: #0016d1;
 
   --red-bg: #fdebeb;
   --red-border: #f8c7c7;
@@ -114,10 +114,23 @@ a {
   white-space: nowrap;
 }
 
-.brand-name {
-  font-weight: 650;
-  font-size: 16px;
-  letter-spacing: -0.02em;
+.brand-logo {
+  height: 26px;
+  width: auto;
+  display: block;
+}
+
+.footer-brand-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.footer-logo {
+  height: 20px;
+  width: auto;
+  display: block;
 }
 
 .nav-links {
@@ -465,8 +478,8 @@ h3 {
 }
 
 .comparison-table .col-highlight {
-  background: #f5fbf9;
-  border-left: 1px solid #cce7e0;
+  background: #f5f7ff;
+  border-left: 1px solid #cdd6ff;
 }
 
 .comparison-table thead .col-highlight {
@@ -824,8 +837,8 @@ h3 {
 }
 
 .step-gate.done {
-  border-color: #a7dfd2;
-  background: #f5fbf9;
+  border-color: #b8c5ff;
+  background: #f5f7ff;
 }
 
 .step-gate-head {
@@ -975,8 +988,8 @@ h3 {
 }
 
 .waterfall-tier.tier-hit {
-  background: #f5fbf9;
-  border-color: #a7dfd2;
+  background: #f5f7ff;
+  border-color: #b8c5ff;
 }
 
 .waterfall-tier.tier-loss {
@@ -1039,7 +1052,7 @@ h3 {
 }
 
 .refusal-banner.ok {
-  border-color: #a7dfd2;
+  border-color: #b8c5ff;
   background: var(--accent-bg);
   color: var(--accent-text);
 }

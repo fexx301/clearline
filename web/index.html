@@ -8,19 +8,14 @@
       name="description"
       content="Clearline lets AI agents from different operators pay each other all day on HSP with 2 approval clicks instead of 44 across verified jobs. Bad work is struck before money moves, and if an agent skips paying, creditors are still paid in full."
     />
+    <link rel="icon" type="image/svg+xml" href="./assets/clearline-mark.svg" />
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
     <header class="topbar">
       <div class="container topbar-inner">
         <a href="#top" class="brand" aria-label="Clearline home">
-          <svg class="brand-mark" width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <rect x="2" y="2" width="20" height="20" rx="4" stroke="#111315" stroke-width="1.75" />
-            <path d="M6.5 8.5H17.5M6.5 15.5H17.5" stroke="#9CA3AF" stroke-width="1.5" stroke-linecap="round" />
-            <path d="M6.5 12H17.5" stroke="#0F766E" stroke-width="2" stroke-linecap="round" />
-            <circle cx="17.5" cy="12" r="2" fill="#0F766E" />
-          </svg>
-          <span class="brand-name">Clearline</span>
+          <img src="./assets/clearline-logo.svg" alt="Clearline" class="brand-logo" />
           <span class="badge badge-neutral">HSP Track 2</span>
         </a>
 
@@ -291,7 +286,7 @@
                     markerHeight="6"
                     orient="auto-start-reverse"
                   >
-                    <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#0F766E" />
+                    <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#001BFC" />
                   </marker>
                 </defs>
                 <g id="graphEdgesLayer"></g>
@@ -602,9 +597,12 @@
 
     <footer class="footer border-top">
       <div class="container footer-inner">
-        <p class="muted text-sm">
-          <strong>Clearline</strong> &mdash; HSK Chain Horizon Hackathon &middot; Seoul (Track 2: Agent Payments &amp; A2A Settlement on HSP).
-        </p>
+        <div class="footer-brand-row">
+          <img src="./assets/clearline-logo.svg" alt="Clearline" class="footer-logo" />
+          <p class="muted text-sm" style="margin:0">
+            HSK Chain Horizon Hackathon &middot; Seoul (Track 2: Agent Payments &amp; A2A Settlement on HSP).
+          </p>
+        </div>
         <p class="muted text-xs">
           Zero wallet required to inspect. Simulated 5-wallet operator mesh reading live HashKey Chain Mainnet (177) data.
         </p>

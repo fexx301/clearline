@@ -1,3 +1,7 @@
+<p>
+  <img src="./web/assets/clearline-logo.svg" alt="Clearline" height="44" />
+</p>
+
 # Clearline
 
 **An AI vendor skipped its bill — and everyone still got paid.**
