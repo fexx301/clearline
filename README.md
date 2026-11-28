@@ -36,7 +36,16 @@ HSP requires **2 explicit human confirmations per payment** (sign + submit) and 
 | **Bad work paid?** | Only if paid before check | Disputes handled manually | **Excluded before settlement (2 of 24 jobs)** |
 | **A debtor skips paying** | n/a (paid up front) | Creditors lose `$0.1820` | **Creditors paid in full; deposit (`$0.050`) + shared safety fund (`$0.132`) cover shortfall** |
 
-**Why approvals scale:** approvals stay at **2 per net debtor** however many jobs run, while paying every call costs **2 approvals per job**. Netting percentages scale linearly (`$0.182 → $1,820 → $182,000`; actual on-chain receipts remain at real micro-scale `$0.1820`).
+### How much does the workload matter?
+
+Run `npm --prefix engine run demo:compare` from the repository root to replay both batches. The engine calculates settlement volume from verified tickets and counts two required HSP approvals per payment. Both rows use simulated invoices.
+
+| Batch | Verified jobs | Net debtors | Required approvals, individual → net | Settlement volume, individual → net | Volume saved |
+|---|---:|---:|---:|---:|---:|
+| Full cyclic audit | 22 | 1 | 44 → 2 | $0.6220 → $0.1820 | 70.74% |
+| Verification invoices and rebate | 6 | 4 | 12 → 8 | $0.0980 → $0.0900 | 8.16% |
+
+The second replay isolates VeriCheck’s invoices and its $0.0040 rebate to Desk Broker from the same audit. Four buyers owe VeriCheck $0.0940 across five verified invoices. The rebate brings their combined debt to $0.0900, and each buyer still needs one payment. Disputed invoice `T24` is excluded from both sides of the comparison. In the full audit, more operators both buy and sell, so more obligations cancel.
 
 ### Plain-English Glossary (Mapped to Technical Implementation)
 - **Deposit** *(25% initial margin bond)*: `$0.0500` posted once per wallet and reused every epoch; caps net debt at `4×` (`$0.2000`).
@@ -107,6 +116,8 @@ clearline/
 
 ## For Judges (Rubric Map)
 
+Operators trust the coordinator to post the balances verified off-chain. Only the coordinator can call `openEpoch()`, and the contract accepts its settlement entries without checking participant signatures over them. [Trust assumptions](docs/LIMITS.md)
+
 | Criterion | What Clearline Demonstrates | Where in Code / App |
 |---|---|---|
 | **Track 2 HSP Fit** | Full 8-tool HSP Agentic Payment flow (`get_chain_config` → `create_order` → `prepare_payment` → 2 human confirmations → `estimate_fee` → `finalize_payment` → `submit_payment` → `query_payment`); HSP is structurally required because deposits are 25%, not 100%; supports both Permit2 (Chain `177` USDT) and EIP-3009 (USDC.e); strictly separates `payment-safe` from `payment-finalized`. | [`engine/src/hspClient.ts`](engine/src/hspClient.ts) · [`engine/src/settleRunner.ts`](engine/src/settleRunner.ts) · [`engine/src/firewall.ts`](engine/src/firewall.ts) |
@@ -135,11 +146,11 @@ clearline/
 |---|---|---|
 | Everything passes in one command | `./scripts/review.sh` | `ALL CHECKS PASSED`, exit `0` |
 | 22 verified cyclic calls collapse `44 → 2` clicks and cut volume `70.7%` (`$0.6220 → $0.1820`), order-independently across 1,000 shuffles | `cd engine && npm run demo:epoch` | `44 -> 2` clicks, `182000` net, `epochRoot = 0xb1ede1cc...` |
-| Clearinghouse cannot forge or inflate any operator's bill | `cd engine && npm test` | `✔ Per-operator ticket signature proves clearinghouse cannot forge or inflate any operator's bill` (`FORGED_TICKET_SIGNATURE`) |
+| Signed ticket admission rejects an altered operator bill | `cd engine && npm test` | `✔ Per-operator ticket signature proves clearinghouse cannot forge or inflate any operator's bill` (`FORGED_TICKET_SIGNATURE`) |
 | Browser Judge Console numbers & roots match the engine bit-for-bit | `node scripts/check_parity.mjs` | `All browser-vs-engine parity checks passed.` |
 | Docs never drift from real test counts or refusal codes | `cd engine && node --test src/__tests__/docCounts.test.ts` | `2/2` pass (all 14 `RefusalCode`s + 12 Solidity errors covered in `docs/REFUSALS.md`) |
 | Cover-1 default pays all 4 creditors `100%`, drops fund `$0.150 → $0.018`, keeps honest bonds untouched, and auto-throttles Round 2 | `forge test --root contracts --no-match-contract ClearlineMainnetForkTest -vv` | `16/16` pass (`10` unit/fuzz + `6` invariants × `4,096` = `24,576` calls) |
-| Identical clearing & Cover-1 default waterfall work on real HashKey Chain Mainnet (`177`) USDT & USDC.e | `forge test --root contracts --match-contract ClearlineMainnetForkTest --fork-url https://mainnet.hsk.xyz -vv` | `2/2` pass against real `0xf1b5...9029` & `0x054e...8D0a` |
+| HashKey Chain Mainnet (`177`) fork exercises USDT clearing and Cover-1 default, and checks USDC.e proxy code and decimals | `forge test --root contracts --match-contract ClearlineMainnetForkTest --fork-url https://mainnet.hsk.xyz -vv` | `2/2` pass against real `0xf1b5...9029` & `0x054e...8D0a` |
 | 5 simulated vendor wallets read real live Chain `177` RPC, Blockscout ABI, and HSKSwap reserves | `cd engine && npm run live:desk` | Live block head, 21-fn Blockscout USDT ABI, `5/5` anti-omission checks passed |
 
 ---
@@ -148,7 +159,7 @@ clearline/
 
 Building Clearline directly against live HashKey Chain Mainnet (`177`) contracts and the official HSP Agentic Payment spec uncovered four concrete protocol pitfalls that Clearline handles explicitly:
 
-1. **HashKey Mainnet `177` USDT uses Permit2, while USDC.e uses EIP-3009:** Live ABI inspection on Blockscout confirmed Mainnet USDT (`0xf1b50ed67a9e2cc94ad3c477779e2d4cbfff9029`, `OptimismMintableERC20`) has no `transferWithAuthorization` selector and settles via Canonical Permit2 (`0x000000000022D473030F116dDEE9F6B43aC78BA3`), whereas bridged USDC.e (`0x054ed45810DbBAb8B27668922D110669c9D88D0a`) implements EIP-3009 (`"Bridged USDC"` v2). Clearline's local signing firewall ([`firewall.ts`](engine/src/firewall.ts)) and EIP-712 signer ([`settleRunner.ts`](engine/src/settleRunner.ts)) validate embedded token, amount, spender, and deadline fields for **both** schemes—verified live in [`ClearlineMainnetFork.t.sol`](contracts/test/ClearlineMainnetFork.t.sol).
+1. **HashKey Mainnet `177` USDT uses Permit2, while USDC.e uses EIP-3009:** Live ABI inspection on Blockscout confirmed Mainnet USDT (`0xf1b50ed67a9e2cc94ad3c477779e2d4cbfff9029`, `OptimismMintableERC20`) has no `transferWithAuthorization` selector and settles via Canonical Permit2 (`0x000000000022D473030F116dDEE9F6B43aC78BA3`), whereas bridged USDC.e (`0x054ed45810DbBAb8B27668922D110669c9D88D0a`) implements EIP-3009 (`"Bridged USDC"` v2). The engine suite exercises the local signing paths for both schemes. The fork suite exercises USDT settlement and checks that the USDC.e proxy has code and reports six decimals. [Engine tests](engine/src/__tests__/clearline.test.ts) · [Fork tests](contracts/test/ClearlineMainnetFork.t.sol)
 2. **HSP EIP-712 payloads break naive `viem` `signTypedData` calls:** HSP returns hex-string `chainId` values and an explicit `EIP712Domain` entry inside `types`, causing strict `viem` signing to throw. `signHspEip712Payload()` normalizes `chainId` to `number`, strips `EIP712Domain` from `types`, signs, and runs a local `verifyTypedData()` self-check before ever calling `finalize_payment`.
 3. **HSP's 5-minute quote lock (`30043`) and 15–40 minute `query_payment` TTL require on-chain receipt anchoring:** `settleRunner.ts` enforces a 3-attempt automatic re-quote loop on `30043`, strictly separates `payment-safe` from `payment-finalized`, and anchors permanent clearing receipts in `ClearlineClearinghouse.sol` so audit evidence outlives HSP's short query TTL.
 4. **Mid-epoch shared safety fund rug-pull vector caught during invariant modeling:** Locking only the active debtors' withdrawals was insufficient—a non-participating member could withdraw their safety-fund share while an epoch was open, breaking Cover-1 solvency mid-flight. Clearline tracks global `openEpochCount` and enforces `DefaultFundLockedWhileEpochsOpen` across all fund withdrawals whenever any epoch is open, proven over 24,576 stateful invariant calls.
@@ -183,7 +194,7 @@ For full reviewer guidance (including which live-key scripts not to run during r
 |---|---|---|
 | Foundry Unit + Fuzz Tests | **PASS (10/10)** | `ClearlineClearinghouseTest` incl. 256-run Cover-1 fuzz, post-default Cover-1 auto-throttle, mid-epoch Default Fund lock, and `freezeSelf` exit |
 | Foundry Stateful Invariants | **PASS (6/6)** | **24,576 calls** (`solvency`, `initialMarginConservation`, `honestMemberBondUntouched`, `activeNetDebitWithinMarginCap`, `maxNetDebitRespectsCover1Throttle`, `defaultFundAccountingAndEpochCount`) |
-| Live HashKey Mainnet (`177`) Fork Test | **PASS (2/2)** | Real mainnet USDT (`0xf1b50ed67a9e2cc94ad3c477779e2d4cbfff9029`) clearing + default waterfall + real USDC.e (`0x054ed45810DbBAb8B27668922D110669c9D88D0a`) |
+| Live HashKey Mainnet (`177`) Fork Test | **PASS (2/2)** | Real mainnet USDT (`0xf1b50ed67a9e2cc94ad3c477779e2d4cbfff9029`) clearing and default waterfall, plus USDC.e (`0x054ed45810DbBAb8B27668922D110669c9D88D0a`) proxy code and six-decimal metadata |
 | Clearing Engine & Doc Guards | **PASS (14/14)** | 12 protocol tests (Canonical JSON, Merkle proofs, 1,000-shuffle order independence, ECDSA ticket signing & `FORGED_TICKET_SIGNATURE` at signed admission, `CONCURRENT_CAPACITY_CONFLICT`, `COVER1_POOL_UNDERFUNDED`, `TICKET_OMITTED_FROM_EPOCH`, EIP-3009 & Permit2 firewall, viem EIP-712 normalizer, invalid-ticket guards, §8 report, creditor reconciliation) + 2 automated doc-count & refusal-coverage guards |
 | Browser-vs-Engine Parity | **PASS (9/9)** | [`scripts/check_parity.mjs`](scripts/check_parity.mjs) confirms `web/app.js` operators, 24 tickets, `epochRoot`, `excludedRoot`, `$0.2000` margin cap, and `182000` raw total match `engine/` bit-for-bit |
 | Live 5-Wallet Chain `177` Audit | **PASS (live)** | [`evidence/2026-11-28-live-desk/README.md`](evidence/2026-11-28-live-desk/README.md) & [`evidence/live-desk-run.json`](evidence/live-desk-run.json) — live block `#30,751,362`, verified Blockscout USDT ABI (21 functions), live HSKSwap reserves, real `T23`/`T24` checks, `5/5` anti-omission checks passed |

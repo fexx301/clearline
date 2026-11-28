@@ -6,11 +6,11 @@ Clearline is built to make its guarantees—and the exact edges of those guarant
 
 1. **Simulated 5-wallet operator mesh vs. independent production operators:**
    - The 5 demo wallets (`Desk Broker`, `AuditScan Labs`, `DepthSight Quant`, `ChainFeed Index`, `VeriCheck Compliance`) are operated by us to simulate independent vendors. The blockchain data those agents read from HashKey Chain Mainnet (`177`) RPC, Blockscout, and HSKSwap is real and live.
-   - To prove the cryptographic property that matters—that the clearinghouse cannot forge or inflate an operator's bill—`CapacityReservationLedger.reserveAndAdmitSigned()` verifies per-ticket ECDSA signatures, and the Judge Console's **Join as 6th operator** feature lets any visitor generate a non-extractable WebCrypto ECDSA P-256 key in their own browser, sign a ticket live, and observe `FORGED_TICKET_SIGNATURE` on tampering.
+   - Signed admission verifies each ticket against its payer’s ECDSA key. The Judge Console’s **Join as 6th operator** demo lets a visitor sign a ticket and see an altered amount rejected with `FORGED_TICKET_SIGNATURE`.
    - Note on browser preview digest: adding Operator #6 in the browser computes a live SHA-256 preview digest over the modified ticket set; the canonical binary Merkle root (`epochRoot`) for the 5-wallet audit epoch is computed in `engine/src/canonical.ts`.
 
 2. **Pending live HSP QA & Mainnet `177` receipts (explicit status):**
-   - All settlement math (`654000` attempted, `32000` struck, `622000` valid, `182000` net) is verified today against **real HashKey Chain Mainnet (`177`) USDT and USDC.e** in a live Foundry mainnet fork (`ClearlineMainnetFork.t.sol`).
+   - The engine computes the 182000-unit net obligation from 622000 valid units. The Chain 177 fork test uses that obligation to exercise USDT receiver funding, clearing and the default waterfall. The separate USDC.e test checks deployed proxy code and six decimals. [Fork tests](../contracts/test/ClearlineMainnetFork.t.sol)
    - Live attributed HSP QA payment receipts (`merchant_name: "Clearline"`, `attribution_verified: true`) are gated on Cloudflare IP allowlisting for static egress IP `35.172.8.17` on `mcp-qa.hashkeymerchant.com`. Until that allowlist clears and live deployments execute, the Judge Console's HSP checkout explicitly labels itself **`QA simulation · awaiting IP allowlist`** and never fabricates transaction hashes.
 
 3. **Cover-1 vs. catastrophic multi-member defaults (`> Cover-1`):**
@@ -18,9 +18,9 @@ Clearline is built to make its guarantees—and the exact edges of those guarant
    - If two or more large debtors default simultaneously in the same epoch and combined shortfalls exceed Tier 1 + Tier 2, **Tier 3 pro-rata loss allocation** activates automatically in `settleEpoch()` so every creditor receives the exact pro-rata share of available funds, while honest members' 25% deposits remain 100% untouched.
    - After a Cover-1 default drains the shared safety fund (`$0.1500 → $0.0180`), `ClearlineClearinghouse.openEpoch()` and `maxNetDebitOf()` automatically throttle Round 2 max net debt (`$0.2000 → $0.0680`) until operators replenish the fund.
 
-4. **Coordinator liveness vs. safety:**
-   - The clearinghouse coordinator cannot steal funds, forge operator tickets (`FORGED_TICKET_SIGNATURE`), swap `pay_to` (`CART_MANDATE_TAMPERED`), or silently drop an accepted bill (`TICKET_OMITTED_FROM_EPOCH`).
-   - However, in v1 a single coordinator opens epochs on-chain (`onlyCoordinator`). If the coordinator goes offline permanently, open epochs still resolve permissionlessly via `sweepDebtor()`, `liquidateDefault()`, and `settleEpoch()`, and members can withdraw deposits once `openEpochCount == 0`. Permissionless decentralized epoch opening is out of scope for this hackathon build.
+4. **Coordinator authority and availability**
+   - Operators trust the coordinator to post the verified balances and roots. Signed ticket admission, receipt completeness checks and the HSP signing firewall run off-chain. On-chain, `openEpoch()` accepts the coordinator’s debtor and creditor entries without verifying participant signatures over those entries or deriving them from signed tickets. A balanced submission can therefore assign an incorrect obligation within the contract’s limits. [Epoch opening](../contracts/src/ClearlineClearinghouse.sol)
+   - If the coordinator goes offline permanently, open epochs still resolve permissionlessly via `sweepDebtor()`, `liquidateDefault()`, and `settleEpoch()`, and members can withdraw deposits once `openEpochCount == 0`. Permissionless decentralized epoch opening is out of scope for this hackathon build.
 
 5. **Scale projections vs. real micro-scale receipts:**
    - The console's `×10,000` and `×1,000,000` toggle is a **linear arithmetic projection** illustrating how multilateral netting percentages and the `2 approvals per net debtor` property hold at institutional scale. Real settlement quotes (`#hsp-checkout`) and on-chain receipts always stay at exact micro-scale raw units (`182000` = `$0.1820`), never rounded or scaled.

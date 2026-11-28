@@ -1,4 +1,5 @@
 import { buildCyclicAuditEpoch } from "./desk.ts";
+import { computeMultilateralNetting } from "./netting.ts";
 import { fetchLiveHashKeySnapshot } from "./hskReader.ts";
 import { HSP_QA_MCP_URL, HSP_TEAM_NAME, HspMcpClient } from "./hspClient.ts";
 import { runLiveFiveWalletAudit } from "./liveDesk.ts";
@@ -29,6 +30,24 @@ async function runDemoEpoch() {
   if (process.argv.includes("--live-rpc")) {
     const snap = await fetchLiveHashKeySnapshot();
     console.log("Live HashKey Mainnet (177) Snapshot:", JSON.stringify(snap, null, 2));
+  }
+}
+
+function compareWorkloads() {
+  const epoch = buildCyclicAuditEpoch(1);
+  // VeriCheck's service invoices and its batch rebate to Desk Broker.
+  const invoiceIds = new Set(["T04", "T06", "T10", "T14", "T19", "T22", "T24"]);
+  const invoices = epoch.tickets.filter(ticket => invoiceIds.has(ticket.id));
+  const verificationBatch = computeMultilateralNetting(epoch.netting.epochId, invoices).result;
+
+  for (const [label, result] of [
+    ["Full cyclic audit", epoch.netting],
+    ["Verification invoices and rebate", verificationBatch],
+  ] as const) {
+    console.log(label);
+    console.log(`  ${result.validCount} verified, ${result.disputedCount} disputed, net debtors: ${result.debtors.length}`);
+    console.log(`  Required HSP approvals: ${result.verifiedGrossConfirmationClicks} -> ${result.clearlineConfirmationClicks}`);
+    console.log(`  Settlement volume: ${fmtUsd(result.validGrossRaw)} -> ${fmtUsd(result.netVolumeRaw)} (${result.settlementVolumeReductionPct}% reduction)`);
   }
 }
 
@@ -133,7 +152,9 @@ async function runHspSettleCli() {
 }
 
 const cmd = process.argv[2] ?? "demo-epoch";
-if (cmd === "probe-hsp") {
+if (cmd === "compare-workloads") {
+  compareWorkloads();
+} else if (cmd === "probe-hsp") {
   await runHspProbe();
 } else if (cmd === "live-desk") {
   await runLiveDeskCli();
