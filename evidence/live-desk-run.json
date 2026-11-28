@@ -1,0 +1,186 @@
+{
+  "generatedAtIso": "2026-11-28T07:11:01.560Z",
+  "honestDisclosure": "5 separate operator wallets, run by us to simulate independent vendors; the chain data each agent reads (HashKey Chain 177 RPC, Blockscout, HSKSwap) is real and live.",
+  "liveChainSnapshot": {
+    "fetchedAtIso": "2026-11-28T07:11:01.534Z",
+    "chainId": 177,
+    "blockNumber": 30751362,
+    "blockTimestampUnix": 1795849859,
+    "gasPriceGwei": 500,
+    "whskSpotPriceUsdt": 0.079385,
+    "poolTick": -301660,
+    "poolLiquidityRaw": "1475813786831558685",
+    "poolUsdtReserveFormatted": 415877.06,
+    "poolWhskReserveFormatted": 5239651.07,
+    "usdtTotalSupplyFormatted": 1172801.28,
+    "usdcTotalSupplyFormatted": 1799.5,
+    "hspProdRelayerNonce": 128,
+    "targetContractVerified": true,
+    "targetContractName": "OptimismMintableERC20",
+    "targetContractCompiler": "v0.8.15+commit.e14f2714",
+    "targetContractAddress": "0xf1b50ed67a9e2cc94ad3c477779e2d4cbfff9029",
+    "targetAbiFunctionNames": [
+      "BRIDGE",
+      "REMOTE_TOKEN",
+      "allowance",
+      "approve",
+      "balanceOf",
+      "bridge",
+      "burn",
+      "decimals",
+      "decreaseAllowance",
+      "increaseAllowance",
+      "l1Token",
+      "l2Bridge",
+      "mint",
+      "name",
+      "remoteToken",
+      "supportsInterface",
+      "symbol",
+      "totalSupply",
+      "transfer",
+      "transferFrom",
+      "version"
+    ]
+  },
+  "vendorFindings": [
+    {
+      "operatorId": "feed",
+      "operatorLabel": "ChainFeed Index",
+      "role": "Simulated data-vendor wallet (reads live HashKey Chain 177 RPC)",
+      "source": "https://mainnet.hsk.xyz",
+      "summary": "Indexed HashKey Chain 177 head #30,751,362 (2s old, 500 gwei), live USDT supply $1,172,801.28, USDC.e supply $1,799.5, and 128 live HSP prod relayer txs.",
+      "metrics": {
+        "blockNumber": 30751362,
+        "blockAgeSec": 2,
+        "gasPriceGwei": 500,
+        "usdtSupply": 1172801.28,
+        "usdcSupply": 1799.5,
+        "hspRelayerTxCount": 128
+      }
+    },
+    {
+      "operatorId": "audit",
+      "operatorLabel": "AuditScan Labs",
+      "role": "Simulated security-vendor wallet (reads live HashKey Blockscout API)",
+      "source": "https://hashkey.blockscout.com/address/0xf1b50ed67a9e2cc94ad3c477779e2d4cbfff9029",
+      "summary": "Audited OptimismMintableERC20 (0xf1b50ed6...): verified=true, compiler=v0.8.15+commit.e14f2714, 21 ABI functions inspected (standard ERC-20 transfer present=true).",
+      "metrics": {
+        "verified": true,
+        "contractName": "OptimismMintableERC20",
+        "compiler": "v0.8.15+commit.e14f2714",
+        "abiFunctionCount": 21,
+        "hasStandardTransfer": true
+      }
+    },
+    {
+      "operatorId": "depth",
+      "operatorLabel": "DepthSight Quant",
+      "role": "Simulated liquidity-vendor wallet (reads live HSKSwap WHSK/USDT pool)",
+      "source": "HSKSwap V3 Pool 0x4ff515761864e7838B0AdB8b5b2B8B7A068905dC",
+      "summary": "Live WHSK/USDT 0.3% pool at tick -301660 ($0.0794/WHSK), reserves 5,239,651.07 WHSK + $415,877.06 USDT.",
+      "metrics": {
+        "whskSpotUsdt": 0.079385,
+        "poolTick": -301660,
+        "poolUsdtReserve": 415877.06,
+        "poolWhskReserve": 5239651.07,
+        "liquidityRaw": "1475813786831558685"
+      }
+    },
+    {
+      "operatorId": "veri",
+      "operatorLabel": "VeriCheck Compliance",
+      "role": "Simulated SLA-verifier wallet (deterministic freshness & ABI schema checks)",
+      "source": "Deterministic SLA Validator against live Blockscout + RPC",
+      "summary": "Validated 22/24 deliverables against live chain head #30,751,362 and live Blockscout ABI; struck T23 (stale block lag 642s > 30s) and T24 (hallucinated 'emergencyBackdoorMint' absent from live ABI) BEFORE settlement.",
+      "metrics": {
+        "validDeliverables": 22,
+        "struckDeliverables": 2,
+        "liveHeadAgeSec": 2,
+        "hallucinatedMethodExistsOnChain": false
+      }
+    },
+    {
+      "operatorId": "desk",
+      "operatorLabel": "Desk Broker",
+      "role": "Simulated client-facing broker wallet (aggregates final audit & nets epoch)",
+      "source": "Clearline Multilateral Clearing Engine",
+      "summary": "Netted 22 verified cyclic calls ($0.6220 gross across 19 directed pairs) down to 1 HSP payment of $0.1820 (70.7% settlement volume reduction, 44 -> 2 approvals) with 24 hash-chained anti-omission receipts.",
+      "metrics": {
+        "verifiedJobs": 22,
+        "directedPairs": 19,
+        "netSettlementRaw": "182000",
+        "volumeReductionPct": 70.74
+      }
+    }
+  ],
+  "slaAuditSpotChecks": [
+    {
+      "ticketId": "T01..T22",
+      "verdict": "FINALIZED",
+      "predicate": "freshness <= 60s AND ABI selectors verified on Blockscout",
+      "observed": "Live block #30,751,362 (2s old), transfer() confirmed in live ABI",
+      "action": "Included in canonical epochRoot"
+    },
+    {
+      "ticketId": "T23",
+      "verdict": "DISPUTED",
+      "predicate": "SLA_STALE_BLOCK: blockTimestamp lag <= 30s",
+      "observed": "Injected stale payload lagged live block #30,751,362 by 642s",
+      "action": "Struck pre-settlement ($0.0175 saved; hash committed to excludedRoot)"
+    },
+    {
+      "ticketId": "T24",
+      "verdict": "DISPUTED",
+      "predicate": "SLA_SCHEMA_MISMATCH: claimed method must exist in live Blockscout ABI",
+      "observed": "Claimed 'emergencyBackdoorMint' not in live OptimismMintableERC20 ABI (present=false)",
+      "action": "Struck pre-settlement ($0.0145 saved; hash committed to excludedRoot)"
+    }
+  ],
+  "antiOmissionChecks": [
+    {
+      "operatorId": "desk",
+      "operatorLabel": "Desk Broker",
+      "heldReceipts": 12,
+      "passed": true
+    },
+    {
+      "operatorId": "audit",
+      "operatorLabel": "AuditScan Labs",
+      "heldReceipts": 8,
+      "passed": true
+    },
+    {
+      "operatorId": "depth",
+      "operatorLabel": "DepthSight Quant",
+      "heldReceipts": 8,
+      "passed": true
+    },
+    {
+      "operatorId": "feed",
+      "operatorLabel": "ChainFeed Index",
+      "heldReceipts": 10,
+      "passed": true
+    },
+    {
+      "operatorId": "veri",
+      "operatorLabel": "VeriCheck Compliance",
+      "heldReceipts": 10,
+      "passed": true
+    }
+  ],
+  "epochSummary": {
+    "epochId": 1,
+    "attemptedJobs": 24,
+    "verifiedValidJobs": 22,
+    "struckBadSlaJobs": 2,
+    "verifiedGrossUsd": "$0.6220",
+    "netSettlementUsd": "$0.1820",
+    "netSettlementRaw": "182000",
+    "settlementVolumeReductionPct": 70.74,
+    "approvalsReduced": "44 -> 2",
+    "peakWorkingCapitalUsd": "$0.4000",
+    "epochRoot": "0xb1ede1ccbca2e1d238d3c6ec56ff3f0978b2ae628b7e6dda71295df7bb531e7a",
+    "excludedRoot": "0x0771d10fe69fca895d508f4e45ce3ac4ad2b63a2a75187010eddba9cc25f217d"
+  }
+}

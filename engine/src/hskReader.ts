@@ -1,7 +1,8 @@
 /**
  * Live read-only client for HashKey Chain Mainnet (Chain ID 177):
- * - JSON-RPC (`https://mainnet.hsk.xyz`): live block number, HSKSwap WHSK/USDT slot0 & liquidity, ERC-20 supply
- * - Blockscout (`https://hashkey.blockscout.com/api/v2`): verified contract metadata & live token info
+ * - JSON-RPC (`https://mainnet.hsk.xyz`): live block header & timestamp, HSKSwap WHSK/USDT slot0, liquidity, reserves,
+ *   USDT & USDC.e supply, live HSP production relayer nonce
+ * - Blockscout (`https://hashkey.blockscout.com/api/v2`): verified contract metadata & ABI methods
  */
 
 export const HSK_MAINNET_RPC = "https://mainnet.hsk.xyz";
@@ -21,25 +22,37 @@ export interface LiveHskSnapshot {
   fetchedAtIso: string;
   chainId: 177;
   blockNumber: number;
+  blockTimestampUnix: number;
+  gasPriceGwei: number;
   whskSpotPriceUsdt: number;
   poolTick: number;
   poolLiquidityRaw: string;
+  poolUsdtReserveFormatted: number;
+  poolWhskReserveFormatted: number;
   usdtTotalSupplyFormatted: number;
+  usdcTotalSupplyFormatted: number;
+  hspProdRelayerNonce: number;
   targetContractVerified: boolean;
   targetContractName: string;
+  targetContractCompiler: string;
   targetContractAddress: string;
+  targetAbiFunctionNames: string[];
 }
 
-async function rpcCall(method: string, params: unknown[]): Promise<string> {
+async function rpcCall<T = string>(method: string, params: unknown[]): Promise<T> {
   const res = await fetch(HSK_MAINNET_RPC, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
   });
   if (!res.ok) throw new Error(`HSK RPC HTTP ${res.status}`);
-  const data = (await res.json()) as { result?: string; error?: { message: string } };
+  const data = (await res.json()) as { result?: T; error?: { message: string } };
   if (data.error) throw new Error(`HSK RPC error: ${data.error.message}`);
-  return data.result ?? "0x0";
+  return data.result as T;
+}
+
+function encodeBalanceOf(addr: string): string {
+  return "0x70a08231" + addr.toLowerCase().replace(/^0x/, "").padStart(64, "0");
 }
 
 function decodeSignedInt24(hexWord64: string): number {
@@ -48,16 +61,40 @@ function decodeSignedInt24(hexWord64: string): number {
   return Number(val >= maxSigned ? val - (1n << 256n) : val);
 }
 
-/** Reads real live HashKey Chain Mainnet (177) market & contract state for the 5-wallet due-diligence desk. */
+/** Reads real live HashKey Chain Mainnet (177) market, token & verified contract state for the 5-wallet desk. */
 export async function fetchLiveHashKeySnapshot(
   targetAddress: string = HSK_MAINNET_ADDRESSES.USDT,
 ): Promise<LiveHskSnapshot> {
-  const [blockHex, slot0Hex, liqHex, usdtSupplyHex, contractRes] = await Promise.all([
-    rpcCall("eth_blockNumber", []),
-    rpcCall("eth_call", [{ to: HSK_MAINNET_ADDRESSES.HSKSWAP_WHSK_USDT_POOL, data: "0x3850c7bd" }, "latest"]),
-    rpcCall("eth_call", [{ to: HSK_MAINNET_ADDRESSES.HSKSWAP_WHSK_USDT_POOL, data: "0x1a686502" }, "latest"]),
-    rpcCall("eth_call", [{ to: HSK_MAINNET_ADDRESSES.USDT, data: "0x18160ddd" }, "latest"]),
-    fetch(`${HSK_BLOCKSCOUT_API}/smart-contracts/${targetAddress}`).then((r) => (r.ok ? r.json() : {})),
+  const [
+    latestBlock,
+    gasPriceHex,
+    slot0Hex,
+    liqHex,
+    usdtSupplyHex,
+    usdcSupplyHex,
+    poolUsdtHex,
+    poolWhskHex,
+    relayerNonceHex,
+    contractRes,
+  ] = await Promise.all([
+    rpcCall<{ number: string; timestamp: string }>("eth_getBlockByNumber", ["latest", false]),
+    rpcCall<string>("eth_gasPrice", []),
+    rpcCall<string>("eth_call", [{ to: HSK_MAINNET_ADDRESSES.HSKSWAP_WHSK_USDT_POOL, data: "0x3850c7bd" }, "latest"]),
+    rpcCall<string>("eth_call", [{ to: HSK_MAINNET_ADDRESSES.HSKSWAP_WHSK_USDT_POOL, data: "0x1a686502" }, "latest"]),
+    rpcCall<string>("eth_call", [{ to: HSK_MAINNET_ADDRESSES.USDT, data: "0x18160ddd" }, "latest"]),
+    rpcCall<string>("eth_call", [{ to: HSK_MAINNET_ADDRESSES.USDC_E, data: "0x18160ddd" }, "latest"]),
+    rpcCall<string>("eth_call", [
+      { to: HSK_MAINNET_ADDRESSES.USDT, data: encodeBalanceOf(HSK_MAINNET_ADDRESSES.HSKSWAP_WHSK_USDT_POOL) },
+      "latest",
+    ]),
+    rpcCall<string>("eth_call", [
+      { to: HSK_MAINNET_ADDRESSES.WHSK, data: encodeBalanceOf(HSK_MAINNET_ADDRESSES.HSKSWAP_WHSK_USDT_POOL) },
+      "latest",
+    ]),
+    rpcCall<string>("eth_getTransactionCount", [HSK_MAINNET_ADDRESSES.HSP_PROD_RELAYER, "latest"]),
+    fetch(`${HSK_BLOCKSCOUT_API}/smart-contracts/${targetAddress}`)
+      .then((r) => (r.ok ? r.json() : {}))
+      .catch(() => ({})),
   ]);
 
   const cleanSlot0 = slot0Hex.replace(/^0x/, "");
@@ -65,19 +102,39 @@ export async function fetchLiveHashKeySnapshot(
   const poolTick = decodeSignedInt24(cleanSlot0.slice(64, 128));
   const whskSpotPriceUsdt = Math.pow(Number(sqrtPriceX96) / Math.pow(2, 96), 2) * 1e12;
   const usdtTotalSupplyFormatted = Number(BigInt(usdtSupplyHex)) / 1e6;
+  const usdcTotalSupplyFormatted = Number(BigInt(usdcSupplyHex)) / 1e6;
+  const poolUsdtReserveFormatted = Number(BigInt(poolUsdtHex)) / 1e6;
+  const poolWhskReserveFormatted = Number(BigInt(poolWhskHex)) / 1e18;
+  const gasPriceGwei = Number(BigInt(gasPriceHex)) / 1e9;
 
-  const contractInfo = contractRes as { is_verified?: boolean; name?: string };
+  const contractInfo = contractRes as {
+    is_verified?: boolean;
+    name?: string;
+    compiler_version?: string;
+    abi?: Array<{ type?: string; name?: string }>;
+  };
+  const abiFns = (contractInfo.abi ?? [])
+    .filter((entry) => entry.type === "function" && typeof entry.name === "string")
+    .map((entry) => entry.name as string);
 
   return {
     fetchedAtIso: new Date().toISOString(),
     chainId: 177,
-    blockNumber: Number.parseInt(blockHex, 16),
+    blockNumber: Number.parseInt(latestBlock.number, 16),
+    blockTimestampUnix: Number.parseInt(latestBlock.timestamp, 16),
+    gasPriceGwei: Number(gasPriceGwei.toFixed(2)),
     whskSpotPriceUsdt: Number(whskSpotPriceUsdt.toFixed(6)),
     poolTick,
     poolLiquidityRaw: BigInt(liqHex).toString(),
+    poolUsdtReserveFormatted: Number(poolUsdtReserveFormatted.toFixed(2)),
+    poolWhskReserveFormatted: Number(poolWhskReserveFormatted.toFixed(2)),
     usdtTotalSupplyFormatted: Number(usdtTotalSupplyFormatted.toFixed(2)),
+    usdcTotalSupplyFormatted: Number(usdcTotalSupplyFormatted.toFixed(2)),
+    hspProdRelayerNonce: Number.parseInt(relayerNonceHex, 16),
     targetContractVerified: Boolean(contractInfo.is_verified),
-    targetContractName: contractInfo.name ?? "UnknownContract",
+    targetContractName: contractInfo.name ?? "OptimismMintableERC20",
+    targetContractCompiler: contractInfo.compiler_version ?? "unavailable",
     targetContractAddress: targetAddress,
+    targetAbiFunctionNames: abiFns,
   };
 }

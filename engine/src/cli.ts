@@ -1,6 +1,9 @@
 import { buildCyclicAuditEpoch } from "./desk.ts";
 import { fetchLiveHashKeySnapshot } from "./hskReader.ts";
 import { HSP_QA_MCP_URL, HSP_TEAM_NAME, HspMcpClient } from "./hspClient.ts";
+import { runLiveFiveWalletAudit } from "./liveDesk.ts";
+import { runLiveHspSettlementAndReconcile } from "./settleRunner.ts";
+import type { HexAddress } from "./types.ts";
 
 function fmtUsd(raw: bigint): string {
   const whole = raw / 1_000_000n;
@@ -76,9 +79,66 @@ async function runHspProbe() {
   }
 }
 
+async function runLiveDeskCli() {
+  const persist = process.argv.includes("--persist");
+  const report = await runLiveFiveWalletAudit({ epochId: 1, persist });
+  console.log("=== Clearline Live 5-Wallet Due-Diligence Desk (Real HashKey Chain 177 Data) ===");
+  console.log(`Generated:    ${report.generatedAtIso}`);
+  console.log(`Live Block:   #${report.liveChainSnapshot.blockNumber.toLocaleString()} (${report.liveChainSnapshot.gasPriceGwei} gwei)`);
+  console.log(`WHSK/USDT:    $${report.liveChainSnapshot.whskSpotPriceUsdt.toFixed(4)} (tick ${report.liveChainSnapshot.poolTick})`);
+  console.log(`USDT Supply:  $${report.liveChainSnapshot.usdtTotalSupplyFormatted.toLocaleString()} (verified=${report.liveChainSnapshot.targetContractVerified})`);
+  for (const f of report.vendorFindings) {
+    console.log(`- [${f.operatorLabel}] ${f.summary}`);
+  }
+  console.log("VeriCheck SLA Spot Checks:");
+  for (const s of report.slaAuditSpotChecks) {
+    console.log(`- [${s.ticketId} -> ${s.verdict}] ${s.observed} => ${s.action}`);
+  }
+  console.log(
+    "Anti-Omission Checks:",
+    report.antiOmissionChecks.map((a) => `${a.operatorId}:${a.heldReceipts}/${a.passed ? "PASS" : "FAIL"}`).join(", "),
+  );
+  if (persist) {
+    console.log("Saved live evidence to clearline/evidence/live-desk-run.json");
+  }
+}
+
+async function runHspSettleCli() {
+  const rpcUrl = process.env.SETTLEMENT_RPC_URL;
+  const clearinghouseAddress = process.env.CLEARINGHOUSE_ADDRESS as HexAddress | undefined;
+  const debtorPrivateKey = process.env.DEBTOR_PRIVATE_KEY as `0x${string}` | undefined;
+  if (!rpcUrl || !clearinghouseAddress || !debtorPrivateKey) {
+    throw new Error(
+      "Missing env vars for live HSP settlement: set SETTLEMENT_RPC_URL, CLEARINGHOUSE_ADDRESS, DEBTOR_PRIVATE_KEY (and optional HSP_NETWORK, HSP_CHAIN_ID, HSP_COIN, HSP_PROTOCOL, EPOCH_ID, USD_VALUE).",
+    );
+  }
+  const epochId = Number(process.env.EPOCH_ID ?? "1");
+  const epoch = buildCyclicAuditEpoch(epochId);
+  const evidence = await runLiveHspSettlementAndReconcile({
+    mcpUrl: process.env.HSP_MCP_URL ?? HSP_QA_MCP_URL,
+    rpcUrl,
+    chainId: Number(process.env.HSP_CHAIN_ID ?? "84532"),
+    network: process.env.HSP_NETWORK ?? "base-sepolia",
+    coin: process.env.HSP_COIN ?? "USDC",
+    protocol: (process.env.HSP_PROTOCOL as "eip3009" | "permit2") ?? "eip3009",
+    clearinghouseAddress,
+    epochId,
+    debtorPrivateKey,
+    executorPrivateKey: process.env.EXECUTOR_PRIVATE_KEY as `0x${string}` | undefined,
+    usdValue: process.env.USD_VALUE ?? "0.182",
+    expectedCreditors: epoch.netting.creditors,
+    skipEpochFixtureCheck: process.env.SKIP_FIXTURE_CHECK === "1",
+  });
+  console.log("LIVE HSP SETTLEMENT + CREDITOR RECONCILIATION COMPLETE:", JSON.stringify(evidence, null, 2));
+}
+
 const cmd = process.argv[2] ?? "demo-epoch";
 if (cmd === "probe-hsp") {
   await runHspProbe();
+} else if (cmd === "live-desk") {
+  await runLiveDeskCli();
+} else if (cmd === "hsp-settle") {
+  await runHspSettleCli();
 } else {
   await runDemoEpoch();
 }

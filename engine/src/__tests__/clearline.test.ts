@@ -11,6 +11,7 @@ import { buildCyclicAuditEpoch, buildSimulatedOperators } from "../desk.ts";
 import { verifyBeforeHspSigning, verifyEpochCompleteness } from "../firewall.ts";
 import { buildMockPreparePaymentReply, formatHspQaReport } from "../hspClient.ts";
 import { computeMultilateralNetting } from "../netting.ts";
+import { reconcileCreditorDeltas } from "../settleRunner.ts";
 import type { HexAddress, ObligationTicket } from "../types.ts";
 
 test("canonicalJSON matches HSP Appendix sorting rules", () => {
@@ -286,4 +287,27 @@ test("Post-default Cover-1 auto-throttle, concurrent capacity reservation, and a
     assert.equal(omissionCheck.code, "TICKET_OMITTED_FROM_EPOCH");
     assert.equal(omissionCheck.details?.missingTicketId, "T01");
   }
+});
+
+test("Creditor balance reconciliation verifies exact 1:1 on-chain deltas and flags any 1-unit shortfall", () => {
+  const epoch = buildCyclicAuditEpoch(1, 1_800_000_000);
+  const before = new Map<string, bigint>();
+  const afterExact = new Map<string, bigint>();
+  const afterShort = new Map<string, bigint>();
+
+  for (const c of epoch.netting.creditors) {
+    const key = c.account.toLowerCase();
+    before.set(key, 1_000_000n);
+    afterExact.set(key, 1_000_000n + c.amountRaw);
+    afterShort.set(key, 1_000_000n + c.amountRaw);
+  }
+  const exact = reconcileCreditorDeltas(epoch.netting.creditors, before, afterExact);
+  assert.equal(exact.allMatched, true);
+  assert.equal(exact.rows.length, 4);
+
+  const firstKey = epoch.netting.creditors[0].account.toLowerCase();
+  afterShort.set(firstKey, afterShort.get(firstKey)! - 1n);
+  const shortRes = reconcileCreditorDeltas(epoch.netting.creditors, before, afterShort);
+  assert.equal(shortRes.allMatched, false);
+  assert.equal(shortRes.rows[0].matched, false);
 });

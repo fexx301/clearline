@@ -6,6 +6,11 @@
   "scripts": {
     "test": "node --test src/__tests__/*.test.ts",
     "probe:hsp": "node src/cli.ts probe-hsp",
-    "demo:epoch": "node src/cli.ts demo-epoch"
+    "demo:epoch": "node src/cli.ts demo-epoch",
+    "live:desk": "node src/cli.ts live-desk",
+    "hsp:settle": "node src/cli.ts hsp-settle"
+  },
+  "dependencies": {
+    "viem": "^2.58.8"
   }
 }
