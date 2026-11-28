@@ -80,7 +80,7 @@ const FALLBACK_TICKETS = [
     17500,
     "Stale RPC snapshot (>600s behind chain head)",
     "DISPUTED",
-    "SLA_STALE_BLOCK: response timestamp lagged chain head by 642s (limit: 30s)",
+    "SLA_STALE_BLOCK: delivered block lagged the live chain head by about 640s (limit: 30s)",
   ],
   [
     "T24",
@@ -112,14 +112,13 @@ const AGENT_DELIVERABLE_REPORTS = {
   T23: {
     code: "SLA_STALE_BLOCK",
     passed: false,
-    check: "liveHeadTimestamp - report.blockTimestamp = 642s > maxAllowedLagSec (30s)",
+    check: "liveHeadTimestamp - deliveredBlock.timestamp = 640s > maxAllowedLagSec (30s) (example; the live server measures it each run)",
     payload: {
-      agent: "ChainFeed Index (faulty cached replica)",
-      requestedAtBlock: 30751362,
-      returnedBlock: 30751041,
-      reportedLagSeconds: 642,
-      usdtTotalSupplyClaimed: "1172801.28",
-      note: "Agent returned a 10-minute-old cached block instead of live chain head; VeriCheck struck T23 before settlement.",
+      agent: "ChainFeed Index (deliberately faulty cached replica)",
+      liveHeadBlock: 30764350,
+      deliveredBlock: 30764030,
+      measuredLagSeconds: 640,
+      note: "The replica serves a real block from ~10 minutes earlier instead of the live head; VeriCheck measures the lag against the live chain and strikes T23 before settlement.",
     },
   },
   T24: {
@@ -426,6 +425,16 @@ async function refreshLiveDesk(forceRefresh = false) {
 
   if (report && Array.isArray(report.vendorFindings)) {
     const snap = report.liveChainSnapshot;
+    // T23's staleness is measured live by VeriCheck: show the real block and lag instead of the example values.
+    const veri = report.vendorFindings.find((f) => f.operatorId === "veri")?.metrics ?? {};
+    if (typeof veri.t23MeasuredLagSec === "number" && typeof veri.t23DeliveredBlock === "number") {
+      state.t23LagSec = veri.t23MeasuredLagSec;
+      const t23 = AGENT_DELIVERABLE_REPORTS.T23;
+      t23.check = `liveHeadTimestamp - deliveredBlock.timestamp = ${veri.t23MeasuredLagSec}s > maxAllowedLagSec (30s) (measured live)`;
+      t23.payload = { ...t23.payload, liveHeadBlock: snap.blockNumber, deliveredBlock: veri.t23DeliveredBlock, measuredLagSeconds: veri.t23MeasuredLagSec };
+      renderLedger();
+      if (state.activeAttack === "dispute") renderPlayground();
+    }
     const antiCount = (report.antiOmissionChecks ?? []).filter((a) => a.passed).length;
     subtitle.textContent = `Live snapshot @ block #${snap.blockNumber.toLocaleString()} (${snap.gasPriceGwei} gwei) · ${antiCount}/5 operators passed anti-omission verification.`;
     grid.innerHTML = report.vendorFindings
@@ -1416,7 +1425,7 @@ function renderPlayground() {
           <span class="mono">T23 · Desk Broker &rarr; ChainFeed Index</span>
           <span class="mono text-danger">-${fmt(17500)} rejected</span>
         </div>
-        <div class="text-xs mono">SLA_STALE_BLOCK: response timestamp lagged live chain head by 642s (limit: 30s)</div>
+        <div class="text-xs mono">SLA_STALE_BLOCK: delivered block lagged the live chain head by ${state.t23LagSec ?? "about 640"}s (limit: 30s)${state.t23LagSec ? " &middot; measured live" : ""}</div>
       </div>
       <div class="waterfall-tier tier-loss">
         <div class="tier-head">

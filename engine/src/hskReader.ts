@@ -141,3 +141,26 @@ export async function fetchLiveHashKeySnapshot(
     targetAbiFunctionNames: abiFns,
   };
 }
+
+export interface HistoricalBlock {
+  number: number;
+  timestampUnix: number;
+}
+
+/**
+ * Demo stale vendor: returns a REAL block from about `targetLagSec` before the given head, so the staleness
+ * VeriCheck measures is observed on the live chain, not typed in. The average block time is estimated from
+ * the last 1,000 blocks.
+ */
+export async function fetchStaleBlock(head: HistoricalBlock, targetLagSec = 640): Promise<HistoricalBlock> {
+  const toBlock = (raw: { number: string; timestamp: string }): HistoricalBlock => ({
+    number: Number.parseInt(raw.number, 16),
+    timestampUnix: Number.parseInt(raw.timestamp, 16),
+  });
+  const getBlock = async (n: number) =>
+    toBlock(await rpcCall<{ number: string; timestamp: string }>("eth_getBlockByNumber", [`0x${n.toString(16)}`, false]));
+
+  const sample = await getBlock(head.number - 1_000);
+  const avgBlockSec = Math.max((head.timestampUnix - sample.timestampUnix) / 1_000, 0.1);
+  return getBlock(Math.max(0, head.number - Math.round(targetLagSec / avgBlockSec)));
+}

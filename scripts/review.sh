@@ -11,7 +11,7 @@ step() { printf '\n== %s\n' "$1"; }
 step "1/5 Judge Console JavaScript syntax check"
 node --check web/app.js && echo "ok   web/app.js syntax valid" || fail=1
 
-step "2/5 Clearing engine protocol tests & doc-count drift guards (17/17)"
+step "2/5 Clearing engine protocol tests & doc-count drift guards (18/18)"
 (cd engine && npm test) || fail=1
 
 step "3/5 Browser-vs-engine parity check (roots, 24 tickets, margin cap, raw units)"

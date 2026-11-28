@@ -133,7 +133,7 @@ export function buildCyclicAuditEpoch(
       17_500n,
       "Stale RPC snapshot (>600s behind chain head)",
       "DISPUTED",
-      "SLA_STALE_BLOCK: response timestamp lagged chain head by 642s (limit: 30s)",
+      "SLA_STALE_BLOCK: delivered block lagged the live chain head by about 640s (limit: 30s)",
     ],
     [
       "T24",

@@ -17,6 +17,7 @@ import { reconcileCreditorDeltas, signHspEip712Payload } from "../settleRunner.t
 import { signObligationTicket, verifyObligationTicketSignature } from "../ticketAuth.ts";
 import { collectEpochApprovals, epochApprovalDigest, type EpochApprovalParams } from "../epochApproval.ts";
 import { verifyOnChainEpoch, type EpochReader } from "../onChainEpoch.ts";
+import { judgeFreshness } from "../liveDesk.ts";
 import { PaymentAttemptStore, attemptKey, planPayment } from "../paymentAttempts.ts";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -637,4 +638,12 @@ test("Payment attempts: a retry never creates a second order while an authorizat
 
   assert.equal(planPayment({ ...base, attempt: store.load(key), receiverBalanceRaw: 182_000n }), "sweep-only");
   assert.equal(planPayment({ ...base, attempt: undefined, legSettled: true }), "already-settled");
+});
+
+test("VeriCheck freshness: a delivered block more than 30s behind the live head is struck; missing data is unverified", () => {
+  const head = 1_795_875_475;
+  assert.deepEqual(judgeFreshness(head, { timestampUnix: head - 640 }), { verdict: "DISPUTED", lagSec: 640 });
+  assert.deepEqual(judgeFreshness(head, { timestampUnix: head - 30 }), { verdict: "FINALIZED", lagSec: 30 });
+  assert.deepEqual(judgeFreshness(head, { timestampUnix: head - 31 }), { verdict: "DISPUTED", lagSec: 31 });
+  assert.deepEqual(judgeFreshness(head, null), { verdict: "UNVERIFIED", lagSec: null });
 });

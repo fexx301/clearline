@@ -3,7 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildCyclicAuditEpoch } from "./desk.ts";
 import { verifyEpochCompleteness } from "./firewall.ts";
-import { HSK_MAINNET_ADDRESSES, fetchLiveHashKeySnapshot, type LiveHskSnapshot } from "./hskReader.ts";
+import { HSK_MAINNET_ADDRESSES, fetchLiveHashKeySnapshot, fetchStaleBlock, type LiveHskSnapshot } from "./hskReader.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const EVIDENCE_DIR = resolve(__dirname, "../../evidence");
@@ -17,12 +17,28 @@ export interface VendorLiveFinding {
   metrics: Record<string, string | number | boolean>;
 }
 
+export const MAX_STALE_LAG_SEC = 30;
+
+/**
+ * VeriCheck's freshness rule: a data delivery is stale if its block is more than `maxLagSec` behind the live head.
+ * Missing data is UNVERIFIED, never a pass or a strike.
+ */
+export function judgeFreshness(
+  liveHeadTimestampUnix: number,
+  returned: { timestampUnix: number } | null,
+  maxLagSec = MAX_STALE_LAG_SEC,
+): { verdict: "FINALIZED" | "DISPUTED" | "UNVERIFIED"; lagSec: number | null } {
+  if (!returned) return { verdict: "UNVERIFIED", lagSec: null };
+  const lagSec = liveHeadTimestampUnix - returned.timestampUnix;
+  return { verdict: lagSec > maxLagSec ? "DISPUTED" : "FINALIZED", lagSec };
+}
+
 export interface VeriCheckSlaAudit {
   ticketId: string;
-  /** UNVERIFIED: live data was missing; CONTRADICTED: live data disagrees with the scripted disposition. */
+  /** UNVERIFIED: live data was missing; CONTRADICTED: live data disagrees with the epoch's disposition. */
   verdict: "FINALIZED" | "DISPUTED" | "UNVERIFIED" | "CONTRADICTED";
-  /** Whether the verdict rests on what was observed live, or on a scripted demo input. */
-  basis: "live-observation" | "simulated-input";
+  /** Every verdict rests on what was observed live this run. */
+  basis: "live-observation";
   predicate: string;
   observed: string;
   action: string;
@@ -79,7 +95,12 @@ export async function runLiveFiveWalletAudit(options?: {
   const hasFakeFn = snap.targetAbiFunctionNames.includes(fakeSelectorName);
   const headFresh = blockAgeSec <= 60;
 
-  // T01..T22 and T24 are checked against live data; T23's 642s lag is a scripted stale payload.
+  // T23: ChainFeed (a deliberately faulty cached replica) returns a real block from ~640s ago;
+  // VeriCheck measures its lag against the live head. A stale result must be struck; a fresh one contradicts T23.
+  const staleBlock = await fetchStaleBlock({ number: snap.blockNumber, timestampUnix: snap.blockTimestampUnix }).catch(() => null);
+  const t23 = judgeFreshness(snap.blockTimestampUnix, staleBlock);
+  const t23Verdict: VeriCheckSlaAudit["verdict"] = t23.verdict === "FINALIZED" ? "CONTRADICTED" : t23.verdict;
+
   const validVerdict: VeriCheckSlaAudit["verdict"] = headFresh && hasTransferFn ? "FINALIZED" : "UNVERIFIED";
   const t24Verdict: VeriCheckSlaAudit["verdict"] = !abiLoaded ? "UNVERIFIED" : hasFakeFn ? "CONTRADICTED" : "DISPUTED";
 
@@ -135,12 +156,16 @@ export async function runLiveFiveWalletAudit(options?: {
       summary:
         `Checked 22 deliverables against live head #${snap.blockNumber.toLocaleString()} (${blockAgeSec}s old) and the live Blockscout ABI: ${validVerdict === "FINALIZED" ? "confirmed" : "could not confirm (live data missing or stale)"}. ` +
         `T24's '${fakeSelectorName}' is ${!abiLoaded ? "unverifiable (ABI not loaded)" : hasFakeFn ? "PRESENT in the live ABI, contradicting the strike" : "absent from the live ABI, so it stays struck"}. ` +
-        `T23's 642s lag is a scripted stale payload (demo input, not a live observation).`,
+        (staleBlock
+          ? `T23's delivered block #${staleBlock.number.toLocaleString()} is ${t23.lagSec}s behind the live head (limit ${MAX_STALE_LAG_SEC}s), so it ${t23Verdict === "DISPUTED" ? "stays struck" : "would NOT be stale, contradicting the strike"}.`
+          : `T23's delivered block could not be fetched, so its staleness is unverified.`),
       metrics: {
         validDeliverables: epoch.netting.validCount,
         struckDeliverables: epoch.netting.disputedCount,
         liveHeadAgeSec: blockAgeSec,
         hallucinatedMethodExistsOnChain: hasFakeFn,
+        t23DeliveredBlock: staleBlock?.number ?? null,
+        t23MeasuredLagSec: t23.lagSec,
       },
     },
     {
@@ -169,10 +194,12 @@ export async function runLiveFiveWalletAudit(options?: {
     },
     {
       ticketId: "T23",
-      verdict: "DISPUTED",
-      basis: "simulated-input",
-      predicate: "SLA_STALE_BLOCK: blockTimestamp lag <= 30s",
-      observed: "Scripted stale payload: its timestamp is set 642s behind the head it claims (demo input, not a live observation)",
+      verdict: t23Verdict,
+      basis: "live-observation",
+      predicate: `SLA_STALE_BLOCK: blockTimestamp lag <= ${MAX_STALE_LAG_SEC}s`,
+      observed: staleBlock
+        ? `Faulty replica delivered real block #${staleBlock.number.toLocaleString()}, measured ${t23.lagSec}s behind live head #${snap.blockNumber.toLocaleString()}`
+        : "Delivered block could not be fetched from the live RPC",
       action: "Struck pre-settlement ($0.0175 saved; hash committed to excludedRoot)",
     },
     {
@@ -208,7 +235,7 @@ export async function runLiveFiveWalletAudit(options?: {
   const report: LiveDeskRunReport = {
     generatedAtIso: new Date().toISOString(),
     honestDisclosure:
-      "5 separate operator wallets, run by us to simulate independent vendors; the chain data each agent reads (HashKey Chain 177 RPC, Blockscout, HSKSwap) is real and live. The epoch's ticket dispositions are scripted demo inputs; VeriCheck re-checks them against live data and reports UNVERIFIED or CONTRADICTED when live data disagrees.",
+      "5 separate operator wallets, run by us to simulate independent vendors; the chain data each agent reads (HashKey Chain 177 RPC, Blockscout, HSKSwap) is real and live. The two bad vendors are staged (ChainFeed deliberately serves a real ~10-minute-old block for T23; AuditScan's T24 claims a method that does not exist); VeriCheck measures both against live data every run and reports UNVERIFIED or CONTRADICTED when live data disagrees.",
     liveChainSnapshot: snap,
     vendorFindings,
     slaAuditSpotChecks,

@@ -9,7 +9,7 @@ Clearline is built to make its guarantees—and the exact edges of those guarant
    - Signed admission verifies each ticket against its payer’s ECDSA key. The Judge Console’s **Join as 6th operator** demo lets a visitor sign a ticket and see an altered amount rejected with `FORGED_TICKET_SIGNATURE`.
    - Note on browser preview digest: adding Operator #6 in the browser computes a live SHA-256 preview digest over the modified ticket set; the canonical binary Merkle root (`epochRoot`) for the 5-wallet audit epoch is computed in `engine/src/canonical.ts`.
 
-   - The demo epoch's ticket dispositions are scripted: `T23`'s 642s-stale payload is a demo input, while `T01`–`T22` and `T24` are re-checked against live chain data. If live data is missing or disagrees, the live desk reports `UNVERIFIED` or `CONTRADICTED` instead of a pass.
+   - The two bad vendors are staged: ChainFeed deliberately serves a real block from about 10 minutes earlier for `T23`, and AuditScan's `T24` claims a method that does not exist. The detection is live: every run, VeriCheck measures `T23`'s lag against the live head and checks `T24` against the live ABI, together with `T01`–`T22`. If live data is missing or disagrees, the live desk reports `UNVERIFIED` or `CONTRADICTED` instead of a pass. The demo epoch's ticket set and amounts stay fixed.
 
 2. **Pending live HSP QA & Mainnet `177` receipts (explicit status):**
    - The engine computes the 182000-unit net obligation from 622000 valid units. The Chain 177 fork test uses that obligation to exercise USDT receiver funding, clearing and the default waterfall. The separate USDC.e test checks deployed proxy code and six decimals. [Fork tests](../contracts/test/ClearlineMainnetFork.t.sol)
