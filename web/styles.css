@@ -415,6 +415,17 @@ h3 {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 24px;
+  min-width: 0;
+}
+
+.hero-grid > *,
+.two-col-cards > *,
+.graph-layout > *,
+.checkout-grid > *,
+.default-grid > *,
+.evidence-grid > *,
+.live-findings-grid > * {
+  min-width: 0;
 }
 
 .card-head-row {
@@ -708,6 +719,54 @@ h3 {
   word-break: break-all;
 }
 
+.no-margin {
+  margin: 0;
+}
+
+.inline-link {
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  font-weight: 550;
+}
+
+.live-desk-panel {
+  margin-bottom: 20px;
+}
+
+.live-desk-head {
+  margin-bottom: 12px;
+}
+
+.ledger-details {
+  padding: 0;
+}
+
+.ledger-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 24px;
+  font-weight: 600;
+  font-size: 14.5px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.ledger-summary::-webkit-details-marker {
+  display: none;
+}
+
+.ledger-details[open] .ledger-summary {
+  border-bottom: 1px solid var(--border);
+}
+
+.ledger-body {
+  padding: 18px 24px 24px;
+}
+
 /* LEDGER */
 .live-findings-grid {
   display: grid;
@@ -819,6 +878,12 @@ h3 {
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+}
+
+.kv-row code,
+.cmd-line {
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .step-gate {
@@ -1132,10 +1197,6 @@ h3 {
   display: none;
 }
 
-.graph-default-link {
-  margin-top: 16px;
-}
-
 @media (max-width: 1100px) {
   .sections-toggle {
     display: inline-flex;
@@ -1166,9 +1227,36 @@ h3 {
 }
 
 @media (max-width: 600px) {
+  .container {
+    padding: 0 16px;
+  }
   .topbar .brand .badge,
   .topbar-actions {
     display: none;
+  }
+  .mode-switcher,
+  .segmented-toggle {
+    flex-wrap: wrap;
+    width: 100%;
+  }
+  .mode-btn,
+  .seg-btn {
+    flex: 1 1 auto;
+    text-align: center;
+  }
+  .card,
+  .playground-stage {
+    padding: 18px;
+  }
+  .live-findings-grid {
+    grid-template-columns: 1fr;
+  }
+  .btn {
+    white-space: normal;
+    text-align: center;
+  }
+  .badge {
+    white-space: normal;
   }
 }
 

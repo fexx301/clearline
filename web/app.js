@@ -344,11 +344,11 @@ function renderGraph() {
   const badgeEl = document.getElementById("graphModeBadge");
 
   if (state.graphMode === "gross") {
-    titleEl.textContent = "Pay Every Call: 22 Verified Jobs (24 Attempted)";
+    titleEl.textContent = "Pay every call: 22 verified bilateral transfers";
     descEl.textContent =
-      "With the same quality check on both sides, paying the 22 verified jobs individually on HSP takes 44 approval clicks ($0.6220 gross) — or 48 clicks ($0.6540) if unverified, paying 2 bad-SLA deliverables irreversibly.";
+      "With the same quality check on both sides, paying the 22 verified jobs one by one takes 44 HSP confirmations ($0.6220 moved). 2 failed jobs ($0.0320, dashed red) are rejected before settlement.";
     badgeEl.className = "badge badge-red mono";
-    badgeEl.textContent = "44 VERIFIED CLICKS · $0.6220 GROSS";
+    badgeEl.textContent = "44 CLICKS · $0.6220";
 
     const pairCount = new Map();
     state.tickets.forEach((t) => {
@@ -370,11 +370,11 @@ function renderGraph() {
       );
     });
   } else if (state.graphMode === "tab") {
-    titleEl.textContent = "End-of-Day Tab: 19 Unprotected Bilateral Tabs";
+    titleEl.textContent = "End-of-day tab: 19 unprotected bilateral tabs";
     descEl.textContent =
-      "Even after per-payee batching, cyclic vendor calls still move $0.6220 gross across 19 tabs (38 clicks) — and if Desk Broker skips paying, creditors lose $0.1820.";
+      "Even after per-payee batching, cyclic vendor calls still move $0.6220 gross across 19 tabs (38 clicks)—and if Desk Broker skips paying, creditors lose $0.1820.";
     badgeEl.className = "badge badge-amber mono";
-    badgeEl.textContent = "38 CLICKS · $0.6220 · NO DEFAULT PROTECTION";
+    badgeEl.textContent = "38 CLICKS · $0.6220";
 
     const merged = new Map();
     state.tickets
@@ -399,11 +399,11 @@ function renderGraph() {
       );
     }
   } else {
-    titleEl.textContent = "Clearline Multilateral Net: 1 HSP Payment -> Atomic Payout";
+    titleEl.textContent = "Clearline net: 1 HSP payment -> atomic payout";
     descEl.textContent =
-      "Cyclic vendor calls cancel out for a 70.7% reduction in settlement volume ($0.6220 -> $0.1820). 2 bad-SLA tickets ($0.0320) are struck pre-settlement. Desk Broker completes 2 HSP clicks instead of 44; Clearinghouse pays all 4 creditors atomically.";
+      "Cyclic vendor calls cancel out, cutting settlement volume by 70.7% ($0.6220 -> $0.1820). Desk Broker completes 2 HSP clicks instead of 44; Clearinghouse pays all 4 creditors atomically.";
     badgeEl.className = "badge badge-emerald mono";
-    badgeEl.textContent = "2 CLICKS (44→2) · 70.7% VOLUME CUT";
+    badgeEl.textContent = "2 CLICKS · $0.1820 NET";
 
     // Draw Desk -> CREATE2 Hub (single HSP leg)
     edgesLayer.appendChild(
@@ -777,24 +777,24 @@ function renderPlayground() {
           <span class="badge ${isTab ? "badge-red" : "badge-emerald"}">
             ${isTab ? "END-OF-DAY TAB MODE · UNPROTECTED" : "CLEARLINE MODE · COVER-1 WATERFALL"}
           </span>
-          <h3 style="margin-top:8px">Same Rogue Agent (Desk Broker), Same Skipped $0.1820 Bill</h3>
+          <h3 style="margin-top:8px">Same rogue agent (Desk Broker), same skipped $0.1820 bill</h3>
           <p class="muted text-sm" style="margin:0">
             Toggle between a plain end-of-day tab and Clearline when Desk Broker refuses to submit its HSP settlement after the deadline.
           </p>
         </div>
         <div class="segmented-toggle" role="group" aria-label="Default comparison mode">
           <button type="button" id="toggleTabMode" class="seg-btn ${isTab ? "active-tab-mode" : ""}">
-            End-of-Day Tab Mode
+            End-of-day tab mode
           </button>
           <button type="button" id="toggleClearlineMode" class="seg-btn ${!isTab ? "active-clearline-mode" : ""}">
-            Clearline Mode
+            Clearline mode
           </button>
         </div>
       </div>
 
       <div class="default-grid">
         <div>
-          <h3 style="margin-bottom:12px">${isTab ? "Unsecured Tab Breakdown" : "On-Chain 3-Tier Waterfall Execution"}</h3>
+          <h3 style="margin-bottom:12px">${isTab ? "Unsecured tab breakdown" : "On-chain 3-tier waterfall execution"}</h3>
           ${
             isTab
               ? `
@@ -850,7 +850,7 @@ function renderPlayground() {
         </div>
 
         <div>
-          <h3 style="margin-bottom:12px">Creditor Payouts (${isTab ? "0% Paid" : "100% Paid in Full"})</h3>
+          <h3 style="margin-bottom:12px">Creditor payouts (${isTab ? "0% paid" : "100% paid in full"})</h3>
           ${creditors
             .map((c) => {
               const paid = isTab ? 0 : c.owed;
@@ -1217,6 +1217,11 @@ async function hydrateEvidence() {
     }
     const safeBadge = document.getElementById("safeStatusBadge");
     const finalBadge = document.getElementById("finalStatusBadge");
+    const deployCell = document.getElementById("deploymentStatusCell");
+    if (deployCell && ev.clearinghouseAddress) {
+      deployCell.textContent = `${ev.clearinghouseAddress.slice(0, 6)}...${ev.clearinghouseAddress.slice(-4)} (${ev.settlementNetwork})`;
+      deployCell.className = "strong-emerald";
+    }
     const jsonEl = document.getElementById("qaReportJson");
     if (safeBadge) {
       safeBadge.className = "badge badge-emerald";
