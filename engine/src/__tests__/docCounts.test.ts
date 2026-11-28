@@ -1,0 +1,103 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+
+function read(relPath: string): string {
+  return fs.readFileSync(path.join(ROOT, relPath), "utf8");
+}
+
+function countMatches(text: string, regex: RegExp): number {
+  return [...text.matchAll(regex)].length;
+}
+
+test("doc counts across README, AGENTS, and web/index.html match actual tests and artifacts", () => {
+  const clearlineTestsSrc = read("engine/src/__tests__/clearline.test.ts");
+  const docTestsSrc = read("engine/src/__tests__/docCounts.test.ts");
+  const unitContractSrc = read("contracts/test/ClearlineClearinghouse.t.sol");
+  const invContractSrc = read("contracts/test/ClearlineInvariant.t.sol");
+  const forkContractSrc = read("contracts/test/ClearlineMainnetFork.t.sol");
+
+  const protocolEngineTests = countMatches(clearlineTestsSrc, /^\s*test\(/gm);
+  const docGuardTests = countMatches(docTestsSrc, /^\s*test\(/gm);
+  const totalEngineTests = protocolEngineTests + docGuardTests;
+
+  const foundryUnitFuzzTests = countMatches(unitContractSrc, /^\s*function\s+test[A-Za-z0-9_]*\s*\(/gm);
+  const foundryInvariants = countMatches(invContractSrc, /^\s*function\s+invariant_[A-Za-z0-9_]*\s*\(/gm);
+  const foundryForkTests = countMatches(forkContractSrc, /^\s*function\s+test[A-Za-z0-9_]*\s*\(/gm);
+  const foundryOfflineTotal = foundryUnitFuzzTests + foundryInvariants;
+
+  assert.equal(protocolEngineTests, 12, "Expected 12 protocol tests in clearline.test.ts");
+  assert.equal(totalEngineTests, 14, "Expected 14 total engine tests (12 protocol + 2 doc guards)");
+  assert.equal(foundryUnitFuzzTests, 10, "Expected 10 unit/fuzz tests in ClearlineClearinghouse.t.sol");
+  assert.equal(foundryInvariants, 6, "Expected 6 invariants in ClearlineInvariant.t.sol");
+  assert.equal(foundryForkTests, 2, "Expected 2 fork tests in ClearlineMainnetFork.t.sol");
+
+  const docs: Array<[string, string]> = [
+    ["README.md", read("README.md")],
+    ["AGENTS.md", read("AGENTS.md")],
+    ["web/index.html", read("web/index.html")],
+  ];
+
+  // Guard against known stale figures or dropped rival-comparison copy creeping back in
+  const forbiddenPatterns: Array<[RegExp, string]> = [
+    [/Other Track 2 entries/i, "stale rival comparison copy"],
+    [/\b9 unit\b/i, "stale Foundry unit test count (should be 10)"],
+    [/\b5 stateful\b/i, "stale Foundry invariant count (should be 6)"],
+    [/20,480/, "stale invariant call count (should be 24,576)"],
+    [/tests \(8\/8\)/i, "stale engine test count (should be 14/14)"],
+    [/Pay Every Call \(24\)/, "stale 24-call label (verified UI label is 22)"],
+    [/\b11\s*\/\s*11\b/, "stale 11/11 engine test count"],
+    [/\b12\s*\/\s*12\b/, "stale 12/12 engine test count (now 14/14 with doc guards)"],
+  ];
+
+  for (const [name, content] of docs) {
+    for (const [re, reason] of forbiddenPatterns) {
+      assert.equal(re.test(content), false, `${name} contains ${reason} (${re})`);
+    }
+  }
+
+  // Assert current accurate figures are present in README.md and web/index.html
+  const readme = read("README.md");
+  const indexHtml = read("web/index.html");
+  assert.match(readme, new RegExp(`\\b${totalEngineTests}/${totalEngineTests}\\b`), "README must state exact engine test count");
+  assert.match(readme, new RegExp(`\\b${foundryUnitFuzzTests}/${foundryUnitFuzzTests}\\b`), "README must state exact Foundry unit/fuzz count");
+  assert.match(readme, new RegExp(`\\b${foundryInvariants}/${foundryInvariants}\\b`), "README must state exact Foundry invariant count");
+  assert.match(readme, new RegExp(`\\b${foundryForkTests}/${foundryForkTests}\\b`), "README must state exact Mainnet fork count");
+  assert.match(readme, /24,576/, "README must state 24,576 stateful invariant calls");
+  assert.match(indexHtml, new RegExp(`${foundryOfflineTotal + foundryForkTests}\\s*/\\s*${foundryOfflineTotal + foundryForkTests}`), "web/index.html must state 18 / 18 Foundry pass");
+  assert.match(indexHtml, new RegExp(`${totalEngineTests}\\s*/\\s*${totalEngineTests}`), "web/index.html must state exact engine pass count");
+});
+
+test("every RefusalCode in types.ts and core Solidity custom error is documented in docs/REFUSALS.md", () => {
+  const typesSrc = read("engine/src/types.ts");
+  const refusalsDoc = read("docs/REFUSALS.md");
+
+  const unionBlock = typesSrc.match(/export type RefusalCode =([\s\S]*?);/);
+  assert.ok(unionBlock, "Could not locate RefusalCode union in engine/src/types.ts");
+  const codes = [...unionBlock[1].matchAll(/"([A-Z0-9_]+)"/g)].map((m) => m[1]);
+  assert.ok(codes.length >= 14, `Expected >= 14 refusal codes, found ${codes.length}`);
+
+  const missingCodes = codes.filter((code) => !refusalsDoc.includes(code));
+  assert.deepEqual(missingCodes, [], `Refusal codes missing from docs/REFUSALS.md: ${missingCodes.join(", ")}`);
+
+  const coreSolidityErrors = [
+    "MarginCapExceeded",
+    "Cover1CapExceeded",
+    "CounterpartyNotAllowed",
+    "DefaultFundLockedWhileEpochsOpen",
+    "MemberHasOpenEpochs",
+    "MemberIsFrozen",
+    "ConservationViolated",
+    "UnsortedOrDuplicateAccount",
+    "InsufficientHSPDeposit",
+    "DeadlineNotReached",
+    "EpochNotReady",
+    "EpochAlreadySettled",
+  ];
+  const missingErrors = coreSolidityErrors.filter((err) => !refusalsDoc.includes(err));
+  assert.deepEqual(missingErrors, [], `Solidity errors missing from docs/REFUSALS.md: ${missingErrors.join(", ")}`);
+});

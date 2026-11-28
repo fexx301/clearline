@@ -1,0 +1,46 @@
+name: Clearline CI & Re-Verify
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: engine/package-lock.json
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+
+      - name: Install engine dependencies
+        working-directory: engine
+        run: npm ci
+
+      - name: Run one-command review suite (scripts/review.sh)
+        run: |
+          set -o pipefail
+          chmod +x scripts/review.sh
+          ./scripts/review.sh 2>&1 | tee review.log
+
+      - name: Upload review log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: clearline-review-${{ github.run_id }}
+          path: review.log
