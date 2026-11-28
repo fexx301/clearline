@@ -1,5 +1,8 @@
 <p>
-  <img src="./web/assets/clearline-logo.svg" alt="Clearline" height="44" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./web/assets/clearline-logo-dark.svg" />
+    <img src="./web/assets/clearline-logo.svg" alt="Clearline" height="44" />
+  </picture>
 </p>
 
 # Clearline
@@ -9,6 +12,14 @@
 > **Clearline lets AI agents run tabs with each other all day and settle once through HSP. If one doesn't pay, its deposit covers the others.**
 
 *Clearline isn't an AI feature; it's the payment rail AI agents need. Agents buy from each other thousands of times a day, and no human can approve every one of those HSP payments.*
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-001BFC)](LICENSE)
+[![Track 2: HSP](https://img.shields.io/badge/HSK%20Seoul-Track%202%20%C2%B7%20HSP%20A2A%20Settlement-001BFC)](#for-judges-rubric-map)
+[![Foundry Tests](https://img.shields.io/badge/Foundry-18%2F18%20passing%20(24%2C576%20invariant%20calls)-15803D)](#verified-evidence--status)
+[![Engine Tests](https://img.shields.io/badge/Engine-14%2F14%20passing%20%2B%20browser%20parity-15803D)](#verified-evidence--status)
+[![Live Console](https://img.shields.io/badge/Live%20Console-HTTPS%20%C2%B7%20Zero%20Wallet-04070C)](https://35-172-8-17.sslip.io)
+
+**[Live HTTPS Judge Console](https://35-172-8-17.sslip.io)** *(zero wallet required; native WebCrypto ECDSA P-256)* · **[For Judges](#for-judges-rubric-map)** · **[Architecture](#architecture)** · **[Product Tour](#product-tour)** · **[Claim → Command](#every-claim-maps-to-a-command)** · **[Empirical Findings](#four-empirical-hashkey-chain--hsp-findings)** · **[Refusals](docs/REFUSALS.md)** · **[Limits](docs/LIMITS.md)** · **[Reproduce](#one-command-reproducibility)**
 
 Built for **HSK Chain Horizon Hackathon · Seoul (Track 2: Agent Payments & A2A Settlement on HSP)**.
 
@@ -36,104 +47,133 @@ HSP requires **2 explicit human confirmations per payment** (sign + submit) and 
 
 ### Does Clearline bypass HSP's human-in-the-loop rule?
 **No.** Clearline doesn't remove the human — it moves them to the **three decisions that matter**:
-1. **How much risk:** the human approves the reusable performance bond, which is a hard on-chain cap on what the agent can owe (`MARGIN_CAP_EXCEEDED`).
+1. **How much risk:** the human approves the reusable deposit, which is a hard on-chain cap on what the agent can owe (`MARGIN_CAP_EXCEEDED`).
 2. **With whom:** the human approves the counterparty allowlist (`COUNTERPARTY_NOT_ALLOWED`).
 3. **The final payment:** the human completes **both** official HSP confirmations (sign EIP-712 + `submit_payment`) on the single net settlement.
 
 ### Peak Working Capital vs. Settlement Volume (Kept Distinct)
 - **Settlement volume reduction:** `$0.6220 → $0.1820` is a **70.7% reduction in settlement volume** driven by cyclic netting across the 5 wallets.
-- **Peak working capital (separate measurement):** `$0.4000` is posted up front across all 5 wallets (`5 × $0.0500` reusable Initial Margin bonds = `$0.2500`, plus `5 × $0.0300` shared Cover-1 Default Fund = `$0.1500`). Bonds are posted once and reused every epoch; when HSP settles on time, the debtor's `$0.0500` bond stays untouched for Epoch #2+. And because `$0.0500 < $0.1820`, **HSP is genuinely required to move the net settlement delta** at epoch close.
+- **Peak working capital (separate measurement):** `$0.4000` is posted up front across all 5 wallets (`5 × $0.0500` reusable deposits = `$0.2500`, plus `5 × $0.0300` shared safety fund = `$0.1500`). Deposits are posted once and reused every epoch; when HSP settles on time, the debtor's `$0.0500` deposit stays untouched for Epoch #2+. And because `$0.0500 < $0.1820`, **HSP is genuinely required to move the net settlement delta** at epoch close.
+
+---
+
+## Architecture
+
+<p align="center">
+  <a href="docs/architecture.svg">
+    <img src="docs/architecture.svg" width="100%" alt="Clearline Collateral-Backed Multilateral Clearing Architecture on HSP: 5 operator wallets with reusable 25% deposits and Cover-1 safety fund run 24 signed intraday tabs, deterministically strike 2 bad jobs, net 22 valid calls 70.7% into 1 net HSP payment through a 6-check local firewall and 2 human confirmations, and settle atomically via CREATE2 deposit receivers or a 3-tier default waterfall." />
+  </a>
+</p>
 
 ### Who Bears the Loss on Default — And What Happens in Round 2?
 When Desk Broker skips its `$0.1820` HSP settlement:
 1. **Creditors receive 100% of their invoices:** AuditScan `+$0.0660`, DepthSight `+$0.0580`, ChainFeed `+$0.0350`, VeriCheck `+$0.0230`.
-2. **Who absorbs the shortfall:** Desk Broker's `$0.0500` bond is slashed 100% (plus its `$0.0300` default fund share is forfeited and its wallet is frozen), and the shared Default Fund pays the remaining `$0.1320` — **dropping the fund balance from `$0.1500 → $0.0180`**. Each honest pool contributor's fund share drops from `$0.0300 → $0.0045` (absorbing the mutualized pool loss), while their `$0.0500` Initial Margin bonds remain **100% untouched**.
-3. **Automatic Round 2 Exposure Throttle (`Cover1CapExceeded`):** With only `$0.0180` left in the Default Fund, `ClearlineClearinghouse.openEpoch()` and `maxNetDebitOf()` **automatically throttle** every remaining member's max net debit from `$0.2000` down to **`$0.0680`** (`$0.0500` bond + `$0.0180` remaining fund) — refusing larger exposure on-chain until operators replenish the fund back to `$0.1500`.
+2. **Who absorbs the shortfall:** Desk Broker's `$0.0500` deposit is slashed 100% (plus its `$0.0300` safety-fund share is forfeited and its wallet is frozen), and the shared safety fund pays the remaining `$0.1320` — **dropping the fund balance from `$0.1500 → $0.0180`**. Each honest pool contributor's fund share drops from `$0.0300 → $0.0045` (absorbing the mutualized pool loss), while their `$0.0500` deposits remain **100% untouched**.
+3. **Automatic Round 2 Exposure Throttle (`Cover1CapExceeded`):** With only `$0.0180` left in the shared safety fund, `ClearlineClearinghouse.openEpoch()` and `maxNetDebitOf()` **automatically throttle** every remaining member's max net debit from `$0.2000` down to **`$0.0680`** (`$0.0500` deposit + `$0.0180` remaining fund) — refusing larger exposure on-chain until operators replenish the fund back to `$0.1500`.
 
----
-
-## Honest Setup, Live Data & Current Status
-
-- **Simulated vendor mesh:** Our demo uses **5 separate operator wallets, run by us to simulate independent vendors** (`Desk Broker`, `AuditScan Labs`, `DepthSight Quant`, `ChainFeed Index`, `VeriCheck Compliance`) with genuine cyclic vendor-to-vendor purchases (AuditScan buys data from ChainFeed, ChainFeed buys liquidity snapshots from DepthSight, DepthSight buys safety scores from AuditScan, Desk Broker receives SLA rebates).
-- **Real live chain data:** The data each agent reads (**HashKey Chain Mainnet `177` JSON-RPC**, **Blockscout**, and **HSKSwap `WHSK/USDT` `slot0`**) is real and live.
-- **Receipt status (explicit tense):** All settlement figures are engineered 1:1 to exact 6-decimal raw units (`654000` attempted, `32000` struck, `622000` valid, `182000` net) and are **verified today on a live HashKey Chain Mainnet (`177`) fork**. Live HSP QA receipts (`merchant_name: "Clearline"`, `attribution_verified: true`) and live Mainnet `177` deployment tx hashes **will be embedded here as soon as HSP QA IP allowlisting clears and our end-to-end probe completes**.
-
----
-
-## Architecture (2 Core Contracts + Clearing Engine + Zero-Wallet Console)
+### Repository Layout
 
 ```text
 clearline/
 ├── contracts/
-│   ├── src/ClearlineClearinghouse.sol    # Reusable 25% bonds, allowlist, Cover-1 auto-throttle, 3-tier waterfall
+│   ├── src/ClearlineClearinghouse.sol    # Reusable 25% deposits, allowlist, Cover-1 auto-throttle, mid-epoch fund lock, 3-tier waterfall
 │   ├── src/ClearlineReceiverFactory.sol  # Deterministic CREATE2 per-(epochId, debtor) HSP pay_to receiver
-│   ├── test/ClearlineClearinghouse.t.sol # 9 unit + 256-run fuzz tests (incl. post-default auto-throttle)
-│   ├── test/ClearlineInvariant.t.sol     # 5 stateful solvency invariants (20,480 randomized calls)
-│   ├── test/ClearlineMainnetFork.t.sol   # Live HashKey Chain Mainnet (177) fork tests on real USDT & USDC.e
+│   ├── test/ClearlineClearinghouse.t.sol # 10 unit + 256-run fuzz tests (incl. post-default auto-throttle & mid-epoch fund lock)
+│   ├── test/ClearlineInvariant.t.sol     # 6 stateful solvency invariants (24,576 randomized calls)
+│   ├── test/ClearlineMainnetFork.t.sol   # 2 live HashKey Chain Mainnet (177) fork tests on real USDT & USDC.e
 │   └── script/DeployClearline.s.sol      # Guarded deployment script
 ├── engine/
 │   └── src/
-│       ├── admission.ts                  # Serialized CapacityReservationLedger (monotonic debtorSeq), Cover-1 auto-throttle
+│       ├── admission.ts                  # Serialized CapacityReservationLedger (monotonic debtorSeq, reserveAndAdmitSigned)
+│       ├── ticketAuth.ts                 # Per-operator ECDSA ticket signing & FORGED_TICKET_SIGNATURE verification
 │       ├── canonical.ts                  # HSP Appendix canonical JSON + SHA-256 binary Merkle tree & proofs
 │       ├── netting.ts                    # Order-independent multilateral netting + conservation check
-│       ├── firewall.ts                   # Debtor signing firewall + participant verifyEpochCompleteness() anti-omission check
+│       ├── firewall.ts                   # Debtor signing firewall (EIP-3009 + Permit2) + anti-omission verifyEpochCompleteness()
 │       ├── hspClient.ts                  # Strict 8-tool Streamable HTTP HSP MCP client + §8 QA Report
 │       ├── hskReader.ts                  # Live HashKey Chain Mainnet (177) RPC + Blockscout + HSKSwap reader
 │       ├── liveDesk.ts                   # Live 5-wallet audit runner against real Chain 177 RPC/Blockscout/HSKSwap
-│       ├── settleRunner.ts               # End-to-end live HSP 8-tool payment + CREATE2 sweep + creditor reconciliation
+│       ├── settleRunner.ts               # Live HSP 8-tool payment + viem EIP-712 normalizer + 30043 re-quote + CREATE2 sweep
 │       ├── desk.ts                       # 5-wallet cyclic due-diligence epoch generator (exact 1:1 raw units)
-│       └── cli.ts                        # `demo:epoch`, `live:desk`, `probe:hsp`, and `hsp:settle` CLI entrypoints
-└── web/
-    ├── index.html                        # Zero-wallet interactive Judge Console
-    ├── styles.css                        # Crisp institutional clearing UI
-    ├── app.js                            # Gross→Net graph, HSP 2-step checkout, Tab vs Clearline default & drawdown meter
-    └── server.ts                         # Zero-dependency Node 24 server wiring live engine & chain APIs
+│       ├── cli.ts                        # `demo:epoch`, `live:desk`, `probe:hsp`, and `hsp:settle` CLI entrypoints
+│       └── __tests__/                    # 14 tests: clearline.test.ts (12 protocol) + docCounts.test.ts (2 doc/refusal guards)
+├── web/                                  # Zero-wallet HTTPS Judge Console (index.html, styles.css, app.js, server.ts, assets/)
+├── scripts/                              # review.sh (one-command judge check) & check_parity.mjs (browser-vs-engine parity)
+├── docs/                                 # architecture.svg, REFUSALS.md, LIMITS.md, screenshots/
+├── evidence/                             # 2026-11-28-live-desk/README.md + live-desk-run.json
+└── .github/workflows/ci.yml              # Automated CI + daily re-verify running scripts/review.sh
 ```
-
-### Integrity Rules Under Real Use
-1. **Concurrent Capacity Reservation (`CONCURRENT_CAPACITY_CONFLICT`):** `CapacityReservationLedger` enforces a strict per-debtor monotonic sequence (`debtorSeq`) and pessimistic debit reservations. Two concurrent tickets racing for the same debtor's margin cannot both commit — the second fails deterministically.
-2. **Anti-Omission Completeness Proof (`TICKET_OMITTED_FROM_EPOCH`):** Every accepted ticket emits a hash-chained `AdmissionReceipt` held by **both payer and payee**. At epoch close, both debtors and creditors run `verifyEpochCompleteness()` to verify every accepted receipt is either included in `epochRoot` or carries a deterministic SLA dispute reason in `excludedRoot`. A coordinator silently dropping a valid invoice is caught immediately before settlement.
-3. **Post-Default Cover-1 Auto-Throttle (`Cover1CapExceeded` / `COVER1_POOL_UNDERFUNDED`):** Enforced both in `ClearlineClearinghouse.sol` (`openEpoch`, `maxNetDebitOf`) and in the engine (`CapacityReservationLedger`): `effectiveCap = min(4 * initialMargin, initialMargin + totalDefaultFund)`.
-4. **Counterfactual CREATE2 HSP Attribution (`ClearlineReceiverFactory.sol`):** Each `(clearinghouse, epochId, debtor, token)` maps to a deterministic `pay_to = CREATE2(factory, salt)` address so HSP's raw transfer requires zero calldata hook for permissionless `sweepDebtor()` and `settleEpoch()`.
 
 ---
 
-## 60-Second Judge Walkthrough (Zero Wallet Required)
+## For Judges (Rubric Map)
+
+| Criterion | What Clearline Demonstrates | Where in Code / App |
+|---|---|---|
+| **Track 2 HSP Fit** | Full 8-tool HSP Agentic Payment flow (`get_chain_config` → `create_order` → `prepare_payment` → 2 human confirmations → `estimate_fee` → `finalize_payment` → `submit_payment` → `query_payment`); HSP is structurally required because deposits are 25%, not 100%; supports both Permit2 (Chain `177` USDT) and EIP-3009 (USDC.e); strictly separates `payment-safe` from `payment-finalized`. | [`engine/src/hspClient.ts`](engine/src/hspClient.ts) · [`engine/src/settleRunner.ts`](engine/src/settleRunner.ts) · [`engine/src/firewall.ts`](engine/src/firewall.ts) |
+| **Innovation** | Collateral-backed multilateral clearinghouse with Cover-1 3-tier default waterfall, pre-settlement SLA exclusion (`2` of `24` jobs struck before settlement), counterfactual CREATE2 deposit attribution, and post-default on-chain auto-throttling (`Cover1CapExceeded`). | [`contracts/src/ClearlineClearinghouse.sol`](contracts/src/ClearlineClearinghouse.sol) · [`contracts/src/ClearlineReceiverFactory.sol`](contracts/src/ClearlineReceiverFactory.sol) |
+| **Technical Maturity** | **18/18** Foundry tests (**24,576** randomized stateful invariant calls + live Mainnet `177` fork on real USDT & USDC.e), **14/14** engine & doc-drift tests, browser-vs-engine parity check, 1,000-shuffle order-independence proof, anti-forgery & anti-omission receipts, and automated CI. | [`scripts/review.sh`](scripts/review.sh) · [`contracts/test/ClearlineInvariant.t.sol`](contracts/test/ClearlineInvariant.t.sol) · [`docs/REFUSALS.md`](docs/REFUSALS.md) |
+| **Completeness & UX** | Zero-wallet live HTTPS Judge Console (`https://35-172-8-17.sslip.io`) with animated Gross → Tab → Net collapse, interactive **Join as 6th operator** (native browser ECDSA P-256 key), linear scale control (`$0.18` / `×10k` / `×1M`), expandable AI agent reports (`T01`–`T24`), Tab vs. Clearline default toggle, and live Chain `177` telemetry. | [Live HTTPS Console](https://35-172-8-17.sslip.io) · [`web/index.html`](web/index.html) · [`web/app.js`](web/app.js) |
+| **Authenticity** | Explicit disclosure of simulated 5-wallet mesh vs. real live Chain `177` data, exact 1:1 matching raw units (`182000` = `$0.1820`), honest `QA simulation · awaiting IP allowlist` badge until live HSP QA txs execute, and complete trust-boundary write-up in [`docs/LIMITS.md`](docs/LIMITS.md). | [`docs/LIMITS.md`](docs/LIMITS.md) · [`evidence/2026-11-28-live-desk/README.md`](evidence/2026-11-28-live-desk/README.md) |
+
+---
+
+## Product Tour
+
+| 1. 30-Second Hero & Live Cyclic Clearing Graph | 2. Try to Break It: End-of-Day Tab vs. Clearline Default |
+|---|---|
+| ![Clearline Hero and Live Clearing Graph: 22 verified cyclic vendor calls collapsing from 44 HSP approvals to 2 and cutting money moved by 70.7%](docs/screenshots/console-hero-graph.png) | ![Clearline Default Playground: End-of-day tab mode vs Clearline mode with linear scale controls, 4 creditor payout bars, and shared safety fund drawdown](docs/screenshots/console-default-playground.png) |
+| **3. Local Signing Firewall & 2-Step HSP Checkout** | **4. Live HashKey Chain 177 Telemetry & Verified Tests** |
+| ![Clearline HSP Checkout: 6/6 local signing firewall checks, exact 182000 raw units never scaled, and 2-step human confirmation separating payment-safe from payment-finalized](docs/screenshots/console-hsp-checkout.png) | ![Clearline Verification: live HashKey Chain 177 block head, HSKSwap WHSK/USDT spot price, live 5-wallet audit output, 18/18 Foundry pass, and 14/14 Engine pass](docs/screenshots/console-verification.png) |
+
+<sub>Screenshots captured directly from the Clearline Judge Console running against live HashKey Chain Mainnet (177) RPC, Blockscout, and HSKSwap data.</sub>
+
+---
+
+## Every Claim Maps to a Command
+
+| Claim | Command (no keys required) | Expected output |
+|---|---|---|
+| Everything passes in one command | `./scripts/review.sh` | `ALL CHECKS PASSED`, exit `0` |
+| 22 verified cyclic calls collapse `44 → 2` clicks and cut volume `70.7%` (`$0.6220 → $0.1820`), order-independently across 1,000 shuffles | `cd engine && npm run demo:epoch` | `44 -> 2` clicks, `182000` net, `epochRoot = 0xb1ede1cc...` |
+| Clearinghouse cannot forge or inflate any operator's bill | `cd engine && npm test` | `✔ Per-operator ticket signature proves clearinghouse cannot forge or inflate any operator's bill` (`FORGED_TICKET_SIGNATURE`) |
+| Browser Judge Console numbers & roots match the engine bit-for-bit | `node scripts/check_parity.mjs` | `All browser-vs-engine parity checks passed.` |
+| Docs never drift from real test counts or refusal codes | `cd engine && node --test src/__tests__/docCounts.test.ts` | `2/2` pass (all 14 `RefusalCode`s + 12 Solidity errors covered in `docs/REFUSALS.md`) |
+| Cover-1 default pays all 4 creditors `100%`, drops fund `$0.150 → $0.018`, keeps honest bonds untouched, and auto-throttles Round 2 | `forge test --root contracts --no-match-contract ClearlineMainnetForkTest -vv` | `16/16` pass (`10` unit/fuzz + `6` invariants × `4,096` = `24,576` calls) |
+| Identical clearing & Cover-1 default waterfall work on real HashKey Chain Mainnet (`177`) USDT & USDC.e | `forge test --root contracts --match-contract ClearlineMainnetForkTest --fork-url https://mainnet.hsk.xyz -vv` | `2/2` pass against real `0xf1b5...9029` & `0x054e...8D0a` |
+| 5 simulated vendor wallets read real live Chain `177` RPC, Blockscout ABI, and HSKSwap reserves | `cd engine && npm run live:desk` | Live block head, 21-fn Blockscout USDT ABI, `5/5` anti-omission checks passed |
+
+---
+
+## Four Empirical HashKey Chain & HSP Findings
+
+Building Clearline directly against live HashKey Chain Mainnet (`177`) contracts and the official HSP Agentic Payment spec uncovered four concrete protocol pitfalls that Clearline handles explicitly:
+
+1. **HashKey Mainnet `177` USDT uses Permit2, while USDC.e uses EIP-3009:** Live ABI inspection on Blockscout confirmed Mainnet USDT (`0xf1b50ed67a9e2cc94ad3c477779e2d4cbfff9029`, `OptimismMintableERC20`) has no `transferWithAuthorization` selector and settles via Canonical Permit2 (`0x000000000022D473030F116dDEE9F6B43aC78BA3`), whereas bridged USDC.e (`0x054ed45810DbBAb8B27668922D110669c9D88D0a`) implements EIP-3009 (`"Bridged USDC"` v2). Clearline's local signing firewall ([`firewall.ts`](engine/src/firewall.ts)) and EIP-712 signer ([`settleRunner.ts`](engine/src/settleRunner.ts)) validate embedded token, amount, spender, and deadline fields for **both** schemes—verified live in [`ClearlineMainnetFork.t.sol`](contracts/test/ClearlineMainnetFork.t.sol).
+2. **HSP EIP-712 payloads break naive `viem` `signTypedData` calls:** HSP returns hex-string `chainId` values and an explicit `EIP712Domain` entry inside `types`, causing strict `viem` signing to throw. `signHspEip712Payload()` normalizes `chainId` to `number`, strips `EIP712Domain` from `types`, signs, and runs a local `verifyTypedData()` self-check before ever calling `finalize_payment`.
+3. **HSP's 5-minute quote lock (`30043`) and 15–40 minute `query_payment` TTL require on-chain receipt anchoring:** `settleRunner.ts` enforces a 3-attempt automatic re-quote loop on `30043`, strictly separates `payment-safe` from `payment-finalized`, and anchors permanent clearing receipts in `ClearlineClearinghouse.sol` so audit evidence outlives HSP's short query TTL.
+4. **Mid-epoch shared safety fund rug-pull vector caught during invariant modeling:** Locking only the active debtors' withdrawals was insufficient—a non-participating member could withdraw their safety-fund share while an epoch was open, breaking Cover-1 solvency mid-flight. Clearline tracks global `openEpochCount` and enforces `DefaultFundLockedWhileEpochsOpen` across all fund withdrawals whenever any epoch is open, proven over 24,576 stateful invariant calls.
+
+---
+
+## One-Command Reproducibility
 
 ```bash
-# Start the interactive Zero-Wallet Judge Console (Node 24+, zero npm installs required)
-cd clearline/web
-npm run serve
+# Run the complete zero-key verification suite (engine + doc-guards + parity + Foundry + live Mainnet 177 fork)
+cd engine && npm ci && cd ..
+./scripts/review.sh
+
+# Optional: run the Zero-Wallet Judge Console locally (Node 24+, zero installs in web/)
+cd web && npm run serve
 # Open http://127.0.0.1:4177
 ```
 
-Inside the Console:
-1. Toggle **`Pay Every Call (24)` → `End-of-Day Tab (19)` → `Clearline Net (1)`** to watch 22 verified cyclic calls (`24` attempted, `2` struck) collapse from **`44 → 2` HSP approval clicks** and cut settlement volume by **`70.7%`** (`$0.6220 → $0.1820`).
-2. Click **`Confirm #1: Sign EIP-712 Mandate`** and **`Confirm #2: Submit to HSP Relayer`** to inspect the 6-check Local Signing Firewall and the official §8 QA Report (`payment-safe` strictly separated from `payment-finalized`).
-3. Scroll to **Default & Attacks** and flip the **`[ End-of-Day Tab Mode ]` vs. `[ Clearline Mode ]`** toggle on Scenario 4: see the **4 creditor payouts (`100%`)** alongside the **Default Fund dropping `$0.1500 → $0.0180`** and Round 2 auto-throttling `$0.2000 → $0.0680`.
+Inside the Console (or live at **[https://35-172-8-17.sslip.io](https://35-172-8-17.sslip.io)**):
+1. Toggle **`Pay every call (22)` → `End-of-day tab (19)` → `Clearline net (1)`** to watch 22 verified cyclic calls (`24` attempted, `2` struck) collapse from **`44 → 2` HSP approval clicks** and cut settlement volume by **`70.7%`** (`$0.6220 → $0.1820`).
+2. Click **`Join as 6th operator`** to generate a local WebCrypto ECDSA P-256 key, sign a live ticket into the graph, and trigger **`FORGED_TICKET_SIGNATURE`**.
+3. Open **Try to break it** (**Scenario 1**) and flip **`[ End-of-day tab mode ]` vs. `[ Clearline mode ]`** (and test `×10,000` / `×1,000,000` linear scale projection): see the **4 creditor payouts (`100%`)** alongside the **Shared safety fund dropping `$0.1500 → $0.0180`** and Round 2 auto-throttling `$0.2000 → $0.0680`.
+4. Complete **`Confirm #1`** and **`Confirm #2`** in **HSP checkout** to inspect the 6-check Local Signing Firewall at exact real units (`182000`) and the official §8 receipt (`payment-safe` vs. `payment-finalized`).
 
----
-
-## Reproducing All Automated Tests
-
-```bash
-# 1. Clearing engine, serialized reservations, anti-omission, firewall & reconciliation tests (8/8)
-cd clearline/engine && npm ci && npm test && npm run demo:epoch
-
-# 2. Live 5-wallet due-diligence audit against real HashKey Chain Mainnet (177) RPC, Blockscout & HSKSwap
-cd clearline/engine && npm run live:desk -- --persist
-
-# 3. Foundry unit (9), 256-run fuzz, and 5 stateful solvency invariants (20,480 calls)
-forge test --root clearline/contracts -vv
-
-# 4. Live HashKey Chain Mainnet (177) fork against REAL USDT (0xf1b5...) and USDC.e (0x054e...)
-forge test --root clearline/contracts --match-contract ClearlineMainnetForkTest --fork-url https://mainnet.hsk.xyz -vv
-
-# 5. Day-1 Live HSP QA probe & end-to-end settlement + CREATE2 sweep + creditor reconciliation (once IP allowlisted)
-cd clearline/engine && npm run probe:hsp
-# Then with SETTLEMENT_RPC_URL, CLEARINGHOUSE_ADDRESS, DEBTOR_PRIVATE_KEY:
-# npm run hsp:settle
-```
+For full reviewer guidance (including which live-key scripts not to run during review), see [`AGENTS.md`](AGENTS.md) and [`.env.example`](.env.example).
 
 ---
 
@@ -144,11 +184,18 @@ cd clearline/engine && npm run probe:hsp
 | Foundry Unit + Fuzz Tests | **PASS (10/10)** | `ClearlineClearinghouseTest` incl. 256-run Cover-1 fuzz, post-default Cover-1 auto-throttle, mid-epoch Default Fund lock, and `freezeSelf` exit |
 | Foundry Stateful Invariants | **PASS (6/6)** | **24,576 calls** (`solvency`, `initialMarginConservation`, `honestMemberBondUntouched`, `activeNetDebitWithinMarginCap`, `maxNetDebitRespectsCover1Throttle`, `defaultFundAccountingAndEpochCount`) |
 | Live HashKey Mainnet (`177`) Fork Test | **PASS (2/2)** | Real mainnet USDT (`0xf1b50ed67a9e2cc94ad3c477779e2d4cbfff9029`) clearing + default waterfall + real USDC.e (`0x054ed45810DbBAb8B27668922D110669c9D88D0a`) |
-| Clearing Engine & Integrity Tests | **PASS (12/12)** | Canonical JSON, Merkle proofs, 1,000-shuffle order independence, per-operator ECDSA ticket signing & `FORGED_TICKET_SIGNATURE` refusal at signed admission, `CONCURRENT_CAPACITY_CONFLICT`, `COVER1_POOL_UNDERFUNDED`, `TICKET_OMITTED_FROM_EPOCH`, EIP-3009 & Permit2 firewall, viem EIP-712 signing & verification, invalid-ticket guards, §8 QA Report, creditor balance reconciliation |
-| Live 5-Wallet Chain `177` Audit | **PASS (live)** | [evidence/live-desk-run.json](./evidence/live-desk-run.json) — live block `#30,751,362`, verified Blockscout USDT ABI (21 functions), live HSKSwap `WHSK/USDT` pool reserves, real `T23`/`T24` SLA checks, 5/5 anti-omission checks passed |
+| Clearing Engine & Doc Guards | **PASS (14/14)** | 12 protocol tests (Canonical JSON, Merkle proofs, 1,000-shuffle order independence, ECDSA ticket signing & `FORGED_TICKET_SIGNATURE` at signed admission, `CONCURRENT_CAPACITY_CONFLICT`, `COVER1_POOL_UNDERFUNDED`, `TICKET_OMITTED_FROM_EPOCH`, EIP-3009 & Permit2 firewall, viem EIP-712 normalizer, invalid-ticket guards, §8 report, creditor reconciliation) + 2 automated doc-count & refusal-coverage guards |
+| Browser-vs-Engine Parity | **PASS (9/9)** | [`scripts/check_parity.mjs`](scripts/check_parity.mjs) confirms `web/app.js` operators, 24 tickets, `epochRoot`, `excludedRoot`, `$0.2000` margin cap, and `182000` raw total match `engine/` bit-for-bit |
+| Live 5-Wallet Chain `177` Audit | **PASS (live)** | [`evidence/2026-11-28-live-desk/README.md`](evidence/2026-11-28-live-desk/README.md) & [`evidence/live-desk-run.json`](evidence/live-desk-run.json) — live block `#30,751,362`, verified Blockscout USDT ABI (21 functions), live HSKSwap reserves, real `T23`/`T24` checks, `5/5` anti-omission checks passed |
 | Live HSP QA Payment + Sweep + Reconcile | **Pending IP allowlist (`35.172.8.17`)** | `settleRunner.ts` armed on `35.172.8.17`; awaiting HSP QA Cloudflare allowlist for Row 20 (`35.172.8.17`) |
 
 ---
+
+## Limits, Refusals & Provenance
+
+- **All refusal codes & Solidity errors:** [`docs/REFUSALS.md`](docs/REFUSALS.md)
+- **Trust boundaries, outage behavior & honest limits:** [`docs/LIMITS.md`](docs/LIMITS.md)
+- **Libraries & AI-written code:** Built solo during HSK Chain Horizon Hackathon · Seoul with AI coding assistants under the author's direction. Dependencies are kept minimal: Solidity `0.8.24` (zero external contract libraries; custom `SafeTransferLib`), `viem` for EIP-712 signing/verification and RPC calls in `engine/`, and zero runtime npm dependencies in `web/`.
 
 ## License
 

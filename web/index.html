@@ -729,14 +729,14 @@
             </article>
 
             <article class="card">
-              <span class="badge badge-emerald">12 / 12 Engine pass</span>
+              <span class="badge badge-emerald">14 / 14 Engine pass</span>
               <h3>Clearing engine &amp; HSP client</h3>
               <ul class="evidence-list">
                 <li><strong>Independent ticket signatures &amp; anti-omission:</strong> the signed admission path refuses tickets not signed by their payer (<code class="inline-code">FORGED_TICKET_SIGNATURE</code>); 1,000 random shuffles produce identical <code class="inline-code">epochRoot</code>; hash-chained receipts catch dropped bills (<code class="inline-code">TICKET_OMITTED_FROM_EPOCH</code>).</li>
                 <li><strong>Serialized reservations &amp; auto-throttle:</strong> Monotonic <code class="inline-code">debtorSeq</code> blocks concurrent double-booking (<code class="inline-code">CONCURRENT_CAPACITY_CONFLICT</code>), invalid tickets, and post-default depletion (<code class="inline-code">COVER1_POOL_UNDERFUNDED</code>).</li>
-                <li><strong>HSP EIP-3009 &amp; Permit2 compliance:</strong> Strict 8-tool MCP handshake, viem EIP-712 signing &amp; self-verification, Permit2/EIP-3009 firewall, <code class="inline-code">30043</code> re-quote loop, creditor reconciliation.</li>
+                <li><strong>HSP EIP-3009, Permit2 &amp; doc guards:</strong> Strict 8-tool MCP handshake, viem EIP-712 signing &amp; self-verification, Permit2/EIP-3009 firewall, <code class="inline-code">30043</code> re-quote loop, creditor reconciliation, plus automated doc-count &amp; refusal-coverage guards.</li>
               </ul>
-              <code class="cmd-line mono">cd engine &amp;&amp; npm test</code>
+              <code class="cmd-line mono">./scripts/review.sh</code>
             </article>
 
             <article class="card">
