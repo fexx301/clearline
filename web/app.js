@@ -413,21 +413,32 @@ async function refreshLiveDesk(forceRefresh = false) {
   subtitle.textContent = "Running live audit against HashKey Chain Mainnet (177) RPC, Blockscout & HSKSwap...";
 
   let report = null;
+  let cached = false;
   try {
     const res = await fetch(`/api/live-desk${forceRefresh ? "?refresh=1" : ""}`);
     if (res.ok) {
       const payload = await res.json();
       if (payload.ok && payload.report) report = payload.report;
+      cached = Boolean(payload.cachedFallback);
     }
   } catch {
     // Pure static fallback handled below
+  }
+
+  // Never keep showing an earlier live measurement once a refresh could not re-verify it.
+  state.t23Example ??= JSON.parse(JSON.stringify(AGENT_DELIVERABLE_REPORTS.T23));
+  if (!report || cached) {
+    state.t23LagSec = undefined;
+    AGENT_DELIVERABLE_REPORTS.T23 = JSON.parse(JSON.stringify(state.t23Example));
+    renderLedger();
+    if (state.activeAttack === "dispute") renderPlayground();
   }
 
   if (report && Array.isArray(report.vendorFindings)) {
     const snap = report.liveChainSnapshot;
     // T23's staleness is measured live by VeriCheck: show the real block and lag instead of the example values.
     const veri = report.vendorFindings.find((f) => f.operatorId === "veri")?.metrics ?? {};
-    if (typeof veri.t23MeasuredLagSec === "number" && typeof veri.t23DeliveredBlock === "number") {
+    if (!cached && typeof veri.t23MeasuredLagSec === "number" && typeof veri.t23DeliveredBlock === "number") {
       state.t23LagSec = veri.t23MeasuredLagSec;
       const t23 = AGENT_DELIVERABLE_REPORTS.T23;
       t23.check = `liveHeadTimestamp - deliveredBlock.timestamp = ${veri.t23MeasuredLagSec}s > maxAllowedLagSec (30s) (measured live)`;
@@ -436,13 +447,20 @@ async function refreshLiveDesk(forceRefresh = false) {
       if (state.activeAttack === "dispute") renderPlayground();
     }
     const antiCount = (report.antiOmissionChecks ?? []).filter((a) => a.passed).length;
-    subtitle.textContent = `Live snapshot @ block #${snap.blockNumber.toLocaleString()} (${snap.gasPriceGwei} gwei) · ${antiCount}/5 operators passed anti-omission verification.`;
+    subtitle.textContent = cached
+      ? `Cached snapshot from ${new Date(report.generatedAtIso).toLocaleString()} (block #${snap.blockNumber.toLocaleString()}) · live audit unavailable right now, so nothing below is a live result.`
+      : `Live snapshot @ block #${snap.blockNumber.toLocaleString()} (${snap.gasPriceGwei} gwei) · ${antiCount}/5 operators passed anti-omission verification.`;
+    const verdictClass = { FINALIZED: "strong-emerald", DISPUTED: "strong-emerald", UNVERIFIED: "text-amber", CONTRADICTED: "text-danger" };
+    const verdicts = (report.slaAuditSpotChecks ?? [])
+      .map((c) => `<span class="mono text-xs ${verdictClass[c.verdict] ?? ""}">${escapeHtml(c.ticketId)} ${escapeHtml(c.verdict)}${c.verdict === "DISPUTED" ? " (struck)" : ""}</span>`)
+      .join(" · ");
     grid.innerHTML = report.vendorFindings
       .map(
         (f) => `
       <div class="finding-tile">
-        <span class="mono text-xs strong-emerald">${escapeHtml(f.operatorLabel)}</span>
+        <span class="mono text-xs ${cached ? "muted" : "strong-emerald"}">${escapeHtml(f.operatorLabel)}${cached ? " · cached" : ""}</span>
         <p>${escapeHtml(f.summary)}</p>
+        ${f.operatorId === "veri" && verdicts ? `<p class="no-margin">${verdicts} <span class="muted text-xs">(${cached ? "cached" : "measured live"})</span></p>` : ""}
       </div>
     `,
       )

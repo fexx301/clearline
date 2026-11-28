@@ -83,6 +83,11 @@ a {
   font-weight: 500;
 }
 
+.text-amber {
+  color: var(--amber-text);
+  font-weight: 500;
+}
+
 .container {
   max-width: 1180px;
   margin: 0 auto;

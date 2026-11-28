@@ -200,6 +200,9 @@ async function runHspSettleCli() {
   }
 }
 
+// A blank line in .env (KEY=) means "not set", so the documented defaults apply instead of an empty string.
+for (const [k, v] of Object.entries(process.env)) if (v !== undefined && v.trim() === "") delete process.env[k];
+
 const cmd = process.argv[2] ?? "demo-epoch";
 if (cmd === "compare-workloads") {
   compareWorkloads();

@@ -228,17 +228,18 @@ export class CapacityReservationLedger {
     return this.nextDebtorSeq.get(payer.toLowerCase()) ?? 1;
   }
 
+  /** Copies: callers can never mutate an admitted ticket or receipt in place. */
   public getTickets(): ObligationTicket[] {
-    return this.tickets.slice();
+    return this.tickets.map((t) => ({ ...t }));
   }
 
   public getReceipts(): AdmissionReceipt[] {
-    return this.receipts.slice();
+    return this.receipts.map((r) => ({ ...r }));
   }
 
   public getReceiptsFor(participant: HexAddress): AdmissionReceipt[] {
     const lc = participant.toLowerCase();
-    return this.receipts.filter((r) => r.payer.toLowerCase() === lc || r.payee.toLowerCase() === lc);
+    return this.receipts.filter((r) => r.payer.toLowerCase() === lc || r.payee.toLowerCase() === lc).map((r) => ({ ...r }));
   }
 
   /** Atomically reserves debtor capacity for `candidate` using strict per-debtor monotonic `debtorSeq`. */
@@ -319,9 +320,11 @@ export class CapacityReservationLedger {
     debtorSeq: number,
     nowUnix?: number,
   ): Promise<Verdict<{ snapshot: MarginSnapshot; receipt: AdmissionReceipt }>> {
-    const auth = await verifyObligationTicketSignature(signed);
+    // Snapshot first, so the caller can't change the ticket between signature check and admission.
+    const snapshot: SignedObligationTicket = { ...signed, ticket: { ...signed.ticket } };
+    const auth = await verifyObligationTicketSignature(snapshot);
     if (!auth.ok) return auth;
-    return this.reserveAndAdmit(signed.ticket, debtorSeq, nowUnix);
+    return this.reserveAndAdmit(snapshot.ticket, debtorSeq, nowUnix);
   }
 
   /** PENDING -> FINALIZED only; a terminal ticket never changes again (other reservations rely on it). */

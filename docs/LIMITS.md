@@ -14,7 +14,10 @@ Clearline is built to make its guarantees—and the exact edges of those guarant
 2. **Pending live HSP QA & Mainnet `177` receipts (explicit status):**
    - The engine computes the 182000-unit net obligation from 622000 valid units. The Chain 177 fork test uses that obligation to exercise USDT receiver funding, clearing and the default waterfall. The separate USDC.e test checks deployed proxy code and six decimals. [Fork tests](../contracts/test/ClearlineMainnetFork.t.sol)
    - Live attributed HSP QA payment receipts (`merchant_name: "Clearline"`, `attribution_verified: true`) are gated on Cloudflare IP allowlisting for static egress IP `35.172.8.17` on `mcp-qa.hashkeymerchant.com`. Until that allowlist clears and live deployments execute, the Judge Console's HSP checkout explicitly labels itself **`QA simulation · awaiting IP allowlist`** and never fabricates transaction hashes.
-   - Before signing and again before submitting, `hsp:settle` checks the live chain (chain id, deployed clearinghouse, both epoch roots, the debtor leg's amount and status, time left before the deadline). It records one payment attempt per debtor leg in `.clearline-state/` before each step that can move money, so a crash or re-run resumes the same order instead of paying twice; anything still sent twice is returned with `recoverExcess()`.
+   - Before signing and again before submitting, `hsp:settle` checks the live chain (chain id, deployed clearinghouse, both epoch roots, the debtor leg's amount and status). The deadline buffer (`MIN_SECONDS_BEFORE_DEADLINE`) applies only to new authorizations and submissions; resuming a known order or sweeping a funded receiver proceeds regardless.
+   - One active attempt per chain, clearinghouse, epoch and debtor: a lock file stops concurrent runs, and the attempt is recorded as `authorizing` before the signature is sent to HSP. A re-run resumes the same order; it starts a new one only once the previous authorization has expired on-chain unused (EIP-3009 `validBefore` / Permit2 `deadline` passed and the receiver still unfunded). An HSP `30043` error alone never releases it. Anything still paid twice is returned with `recoverExcess()`.
+   - `submit_payment` uses the recorded payment-request and flow ids; a `finalize_payment` response naming a different order, recipient or amount is refused. For Permit2, the debtor's token allowance to the Permit2 contract is checked before signing.
+   - Each creditor's claim runs independently: a failed claim leaves that payout claimable on-chain, later creditors are still paid, and the receipt (saved per attempt in `evidence/settlements/`) records the failure. A later claims-only run keeps the original HSP proof.
    - **Permit2 (Chain 177 USDT):** the signed `PermitTransferFrom` message names a spender but not the recipient; the spender picks the recipient when it executes. The firewall pins the spender to HSP's relayer (`HSP_PERMIT2_SPENDER`, default `0x1aaA…15Ea`) and the exact EIP-712 schema, so the residual trust is in that HSP relayer. EIP-3009 (USDC.e) signs the recipient directly.
    - **Second human approval:** HSP's own flow sends the signed authorization to the gateway at `finalize_payment`, before the second confirmation. Gate #2 controls when Clearline calls `submit_payment`, but with EIP-3009 the gateway already holds a usable authorization until it expires. Clearline cannot change HSP's flow, so the first confirmation is the one that authorizes the amount and recipient.
 
@@ -36,7 +39,13 @@ Clearline is built to make its guarantees—and the exact edges of those guarant
    - A duplicate or late HSP payment to a receiver whose leg is already settled or liquidated is returned to that debtor with permissionless `recoverExcess()`.
    - Deposits credit exactly what arrived; fee-on-transfer tokens are refused.
 
-6. **Scale projections vs. real micro-scale receipts:**
+6. **Production hardening not in this build:**
+   - Safety-fund withdrawals wait for every open epoch to close, and epochs can overlap; production needs a maximum epoch duration and a withdrawal queue that stops new epochs from reusing funds reserved for exits.
+   - Exact-amount checks cover deposits; production should also verify the actual token movement on sweeps, claims and refunds, and pin the supported settlement assets.
+   - Dispute reasons must name the failed SLA rule, but the evidence behind a dispute is not signed or committed; production should require a verified dispute artifact and commit its digest in `excludedRoot`.
+   - The five operators' epoch approvals are produced from keys we hold; independent operators would build them from their own signed tickets and receipts.
+
+7. **Scale projections vs. real micro-scale receipts:**
    - The console's `×10,000` and `×1,000,000` toggle is a **linear arithmetic projection** illustrating how multilateral netting percentages and the `2 approvals per net debtor` property hold at institutional scale. Real settlement quotes (`#hsp-checkout`) and on-chain receipts always stay at exact micro-scale raw units (`182000` = `$0.1820`), never rounded or scaled.
 
 ---

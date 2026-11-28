@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
@@ -14,7 +14,7 @@ import {
   type HspQaReport,
 } from "./hspClient.ts";
 import { EPOCH_READ_ABI, verifyOnChainEpoch, type EpochReader } from "./onChainEpoch.ts";
-import { PaymentAttemptStore, attemptKey, planPayment, type PaymentPlan } from "./paymentAttempts.ts";
+import { PaymentAttemptStore, attemptKey, authorizationExpiryUnix, planPayment, type PaymentPlan } from "./paymentAttempts.ts";
 import type { HexAddress, HspPreparePaymentReply, NetLeg } from "./types.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -32,7 +32,10 @@ const CLEARINGHOUSE_ABI = parseAbi([
   "function getEpochCreditors(uint256 epochId) view returns ((address creditor, uint256 amount, uint256 allocated, uint256 paidOut)[])",
 ]);
 
-const ERC20_ABI = parseAbi(["function balanceOf(address owner) view returns (uint256)"]);
+const ERC20_ABI = parseAbi([
+  "function balanceOf(address owner) view returns (uint256)",
+  "function allowance(address owner, address spender) view returns (uint256)",
+]);
 
 export interface CreditorReconciliationRow {
   account: HexAddress;
@@ -40,6 +43,8 @@ export interface CreditorReconciliationRow {
   /** Contract-recorded allocation and collected payout (present when reconciled against on-chain legs). */
   allocatedRaw?: string;
   paidOutRaw?: string;
+  /** Allocated but not yet collected (still claimable on-chain). */
+  claimableRaw?: string;
   beforeRaw: string;
   afterRaw: string;
   deltaRaw: string;
@@ -69,6 +74,9 @@ export interface LiveSettlementEvidence {
   sweepTxHash: string;
   settleTxHash: string;
   claimTxHashes: string[];
+  /** Claims that failed this run; those payouts stay claimable on-chain. */
+  claimFailures: Array<{ creditor: HexAddress; error: string }>;
+  debtorLegOutcome: "paid" | "liquidated" | "open";
   debtorBondBeforeRaw: string;
   debtorBondAfterRaw: string;
   reusableBondIntact: boolean;
@@ -152,6 +160,7 @@ export function reconcileCreditorDeltas(
       expectedRaw: c.amountRaw.toString(),
       allocatedRaw: leg?.allocated.toString(),
       paidOutRaw: leg?.paidOut.toString(),
+      claimableRaw: leg ? (leg.allocated - leg.paidOut).toString() : undefined,
       beforeRaw: before.toString(),
       afterRaw: after.toString(),
       deltaRaw: delta.toString(),
@@ -244,7 +253,15 @@ export async function runLiveHspSettlementAndReconcile(
     expectedEpochRoot: epoch.netting.epochRoot,
     expectedExcludedRoot: epoch.netting.excludedRoot,
     expectedNetDebitRaw: localLeg.amountRaw,
-    minSecondsBeforeDeadline: cfg.minSecondsBeforeDeadline ?? 900,
+  };
+  const deadlineBuffer = cfg.minSecondsBeforeDeadline ?? 900;
+  /** Only new authorizations and submissions need time left; resuming a known order or sweeping never does. */
+  const requireTimeLeft = async (step: string) => {
+    const s = await verifyOnChainEpoch(publicClient as unknown as EpochReader, chainCheck);
+    if (s.secondsLeft < deadlineBuffer) {
+      throw new Error(`Only ${s.secondsLeft}s left before epoch #${cfg.epochId}'s deadline; refusing to ${step} (liquidation risk)`);
+    }
+    return s;
   };
   const onChain = await verifyOnChainEpoch(publicClient as unknown as EpochReader, chainCheck);
   console.log(
@@ -267,14 +284,26 @@ export async function runLiveHspSettlementAndReconcile(
   // ---- 2. Resume or start exactly one payment attempt for this leg ----
   const store = new PaymentAttemptStore(cfg.attemptsDir ?? STATE_DIR);
   const key = attemptKey(cfg.chainId, cfg.clearinghouseAddress, cfg.epochId, debtorAccount.address);
+  const releaseLock = store.acquireLock(key);
+  try {
   let attempt = store.load(key);
   const plan = planPayment({
     attempt,
     legSettled: onChain.legSettled,
     receiverBalanceRaw: await receiverBalance(),
     legAmountRaw: onChain.legAmountRaw,
+    chainNowUnix: onChain.chainNowUnix,
   });
   console.log(`[2/8] pay_to=${predictedPayTo}; recorded attempt=${attempt?.stage ?? "none"}; plan=${plan}`);
+  if (plan === "await-authorization-expiry") {
+    const exp = authorizationExpiryUnix(attempt?.prepared);
+    throw new Error(
+      `A signature for order ${attempt?.orderId} may have reached HSP but its outcome was not recorded. ` +
+        `Not authorizing another payment until it expires on-chain at ${exp ? new Date(exp * 1000).toISOString() : "its deadline"}; re-run after that (or once the receiver is funded).`,
+    );
+  }
+  // A funded receiver from a known HSP order still gets its finality checked before sweeping.
+  const pollKnownOrder = plan === "sweep-only" && attempt !== undefined && attempt.stage !== "ordering" && attempt.stage !== "paid";
 
   let orderId = attempt?.orderId ?? "none";
   let prepared = attempt?.prepared;
@@ -284,7 +313,7 @@ export async function runLiveHspSettlementAndReconcile(
   let paymentSafeObservedAtIso: string | null = null;
   let paymentFinalizedObservedAtIso: string | null = null;
 
-  const needsHsp = plan === "pay" || plan === "resume-submit" || plan === "resume-poll";
+  const needsHsp = plan === "pay" || plan === "resume-submit" || plan === "resume-poll" || pollKnownOrder;
   const hsp = new HspMcpClient(cfg.mcpUrl ?? HSP_QA_MCP_URL);
   if (needsHsp) {
     const health = await hsp.checkHealth();
@@ -297,6 +326,7 @@ export async function runLiveHspSettlementAndReconcile(
 
   // ---- 3. New order → firewall → Gate #1 → sign → finalize (recorded as authorized) ----
   if (plan === "pay") {
+    await requireTimeLeft("authorize a new payment");
     orderId = `CLEARLINE-EP${cfg.epochId}-${Date.now()}`;
     attempt = store.save({ key, stage: "ordering", orderId });
     const cart = HspMcpClient.buildCartMandate({
@@ -323,7 +353,7 @@ export async function runLiveHspSettlementAndReconcile(
         network: cfg.network,
         coin: cfg.coin,
       });
-      await verifyOnChainEpoch(publicClient as unknown as EpochReader, chainCheck);
+      await requireTimeLeft("authorize a new payment");
       const payerBalance = (await publicClient.readContract({ address: tokenAddress, abi: ERC20_ABI, functionName: "balanceOf", args: [debtorAccount.address] })) as bigint;
       const fw = verifyBeforeHspSigning(prepared, {
         epochId: cfg.epochId,
@@ -346,6 +376,17 @@ export async function runLiveHspSettlementAndReconcile(
         }
         throw new Error(`Debtor Signing Firewall refused quote: ${fw.code} — ${fw.reason}`);
       }
+      if (cfg.protocol === "permit2") {
+        // Permit2 can only pull what the debtor has approved to the Permit2 contract itself.
+        const permit2 = prepared.eip712.domain.verifyingContract as HexAddress;
+        const allowance = (await publicClient.readContract({ address: tokenAddress, abi: ERC20_ABI, functionName: "allowance", args: [debtorAccount.address, permit2] })) as bigint;
+        if (allowance < BigInt(prepared.token_total_raw)) {
+          throw new Error(
+            `Permit2 allowance too low: ${debtorAccount.address} has approved ${allowance} raw of token ${tokenAddress} to Permit2 ${permit2}; ` +
+              `approve at least ${prepared.token_total_raw} raw (token.approve(${permit2}, amount)) from the debtor wallet, then re-run.`,
+          );
+        }
+      }
       console.log("[4/8] Live chain check + Signing Firewall + Anti-Omission Completeness: PASS");
 
       await promptHumanConfirmation(
@@ -363,6 +404,8 @@ export async function runLiveHspSettlementAndReconcile(
         continue;
       }
       const { signature } = await signHspEip712Payload(debtorAccount, prepared.eip712);
+      // Recorded BEFORE the signature leaves: if this run dies now, no later run creates a second authorization.
+      attempt = store.save({ key, stage: "authorizing", orderId, prepared });
       finalized = await hsp.callTool<Record<string, unknown>>("finalize_payment", {
         payment_request_id: prepared.payment_request_id,
         flow_id: prepared.flow_id,
@@ -390,21 +433,23 @@ export async function runLiveHspSettlementAndReconcile(
         `  token_total_raw: ${prepared.token_total_raw}\n` +
         `  estimate_fee:    ${JSON.stringify(feeEstimate)}`,
     );
-    const recheck = await verifyOnChainEpoch(publicClient as unknown as EpochReader, chainCheck);
+    const recheck = await requireTimeLeft("submit the payment");
     if (recheck.legSettled || (await receiverBalance()) >= recheck.legAmountRaw) {
       throw new Error("Leg was settled or the receiver funded while waiting at Gate #2; not submitting. Re-run to sweep.");
     }
+    const submitArgs = buildSubmitPaymentArgs(prepared, finalized, { orderId, payTo: predictedPayTo });
     attempt = store.save({ key, stage: "submitting", orderId, prepared, finalized });
     try {
-      console.log(
-        "[6/8] submit_payment:",
-        JSON.stringify(await hsp.callTool("submit_payment", { payment_request_id: prepared.payment_request_id, flow_id: prepared.flow_id, ...finalized })),
-      );
+      console.log("[6/8] submit_payment:", JSON.stringify(await hsp.callTool("submit_payment", submitArgs)));
     } catch (err) {
       if ((err as Error).message.includes("30043")) {
-        // The gateway rejected the expired quote, so this authorization cannot be used; a fresh order is safe.
-        store.save({ key, stage: "ordering", orderId });
-        throw new Error("Gateway returned 30043 (quote expired) at submit; re-run to start a fresh order");
+        // A quote error alone does not prove the authorization is dead: keep it recorded until it expires on-chain.
+        store.save({ key, stage: "authorized", orderId, prepared, finalized });
+        const exp = authorizationExpiryUnix(prepared);
+        throw new Error(
+          `Gateway returned 30043 (quote expired) at submit. The signed authorization stays recorded; ` +
+            `re-run after ${exp ? new Date(exp * 1000).toISOString() : "it expires"} to start a fresh order.`,
+        );
       }
       throw err;
     }
@@ -494,15 +539,12 @@ export async function runLiveHspSettlementAndReconcile(
     (await publicClient.readContract({ address: cfg.clearinghouseAddress, abi: CLEARINGHOUSE_ABI, functionName: "getEpochCreditors", args: [BigInt(cfg.epochId)] })) as ReadonlyArray<{ creditor: HexAddress; allocated: bigint; paidOut: bigint }>;
 
   const beforeMap = await readBalances();
-  const claimTxHashes: `0x${string}`[] = [];
-  const claimedThisRun = new Set<string>();
-  for (const leg of await readLegs()) {
-    if (leg.allocated <= leg.paidOut) continue;
-    const claimTx = await executorClient.writeContract({ address: cfg.clearinghouseAddress, abi: CLEARINGHOUSE_ABI, functionName: "claimFor", args: [BigInt(cfg.epochId), leg.creditor], chain: null });
-    await requireSuccess(publicClient, claimTx, `claimFor(${leg.creditor})`);
-    claimTxHashes.push(claimTx);
-    claimedThisRun.add(leg.creditor.toLowerCase());
-  }
+  const { claimTxHashes, claimedThisRun, claimFailures } = await collectClaims(readLegs, async (creditor) => {
+    const claimTx = await executorClient.writeContract({ address: cfg.clearinghouseAddress, abi: CLEARINGHOUSE_ABI, functionName: "claimFor", args: [BigInt(cfg.epochId), creditor], chain: null });
+    await requireSuccess(publicClient, claimTx, `claimFor(${creditor})`);
+    return claimTx;
+  });
+  for (const f of claimFailures) console.error(`[8/8] claimFor(${f.creditor}) failed; payout stays claimable: ${f.error}`);
   const afterMap = await readBalances();
   const legsAfter = new Map((await readLegs()).map((l) => [l.creditor.toLowerCase(), { allocated: l.allocated, paidOut: l.paidOut }]));
   const { rows: creditorReconciliation, allMatched } = reconcileCreditorDeltas(expectedCreditors, beforeMap, afterMap, {
@@ -511,6 +553,7 @@ export async function runLiveHspSettlementAndReconcile(
   });
 
   const debtorBondAfter = (await publicClient.readContract({ address: cfg.clearinghouseAddress, abi: CLEARINGHOUSE_ABI, functionName: "initialMargin", args: [debtorAccount.address] })) as bigint;
+  const legNow = await verifyOnChainEpoch(publicClient as unknown as EpochReader, chainCheck);
 
   const evidence: LiveSettlementEvidence = {
     recordedAtIso: new Date().toISOString(),
@@ -533,6 +576,8 @@ export async function runLiveHspSettlementAndReconcile(
     sweepTxHash,
     settleTxHash,
     claimTxHashes,
+    claimFailures,
+    debtorLegOutcome: legNow.legDefaulted ? "liquidated" : legNow.legSettled ? "paid" : "open",
     debtorBondBeforeRaw: debtorBondBefore.toString(),
     debtorBondAfterRaw: debtorBondAfter.toString(),
     reusableBondIntact: debtorBondAfter === debtorBondBefore,
@@ -540,13 +585,19 @@ export async function runLiveHspSettlementAndReconcile(
     allCreditorsReconciled: allMatched,
   };
 
-  // Local test chains never overwrite the published evidence.
+  // One receipt per attempt; a later claims-only or sweep-only run keeps the original HSP proof.
+  // Local test chains never write into the published evidence.
   const outDir = cfg.chainId === 31337 ? resolve(STATE_DIR, "local") : EVIDENCE_DIR;
-  await mkdir(outDir, { recursive: true });
-  const outFile = resolve(outDir, "live-settlement-receipt.json");
-  await writeFile(outFile, JSON.stringify(evidence, null, 2) + "\n", "utf8");
-  console.log(`[8/8] Settlement + sweep + claims + reconciliation saved to ${outFile}`);
-  return evidence;
+  const perAttempt = resolve(outDir, "settlements", `${key}.json`);
+  const merged = mergeSettlementReceipt(await readJsonIfExists<LiveSettlementEvidence>(perAttempt), evidence);
+  await mkdir(dirname(perAttempt), { recursive: true });
+  await writeFile(perAttempt, JSON.stringify(merged, null, 2) + "\n", "utf8");
+  await writeFile(resolve(outDir, "live-settlement-receipt.json"), JSON.stringify(merged, null, 2) + "\n", "utf8");
+  console.log(`[8/8] Settlement receipt saved to ${perAttempt} (latest copy: ${resolve(outDir, "live-settlement-receipt.json")})`);
+  return merged;
+  } finally {
+    releaseLock();
+  }
 }
 
 async function requireSuccess(
@@ -556,4 +607,94 @@ async function requireSuccess(
 ): Promise<void> {
   const receipt = await publicClient.waitForTransactionReceipt({ hash });
   if (receipt.status !== "success") throw new Error(`${label} transaction ${hash} reverted`);
+}
+
+async function readJsonIfExists<T>(path: string): Promise<T | undefined> {
+  try {
+    return JSON.parse(await readFile(path, "utf8")) as T;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Arguments for submit_payment: what finalize_payment returned, but the recorded payment-request and flow ids
+ * always win, and a gateway response naming a different order, recipient or amount is refused.
+ */
+export function buildSubmitPaymentArgs(
+  prepared: HspPreparePaymentReply,
+  finalized: Record<string, unknown>,
+  recorded: { orderId: string; payTo: HexAddress },
+): Record<string, unknown> {
+  const mismatch = (field: string, expected: string) => {
+    const v = finalized[field];
+    return v !== undefined && String(v).toLowerCase() !== expected.toLowerCase();
+  };
+  const checks: Array<[string, string]> = [
+    ["payment_request_id", prepared.payment_request_id],
+    ["order_id", recorded.orderId],
+    ["pay_to", recorded.payTo],
+    ["token_total_raw", prepared.token_total_raw],
+  ];
+  if (prepared.flow_id) checks.push(["flow_id", prepared.flow_id]);
+  for (const [field, expected] of checks) {
+    if (mismatch(field, expected)) {
+      throw new Error(`finalize_payment returned ${field}=${String(finalized[field])}, but the recorded value is ${expected}; not submitting`);
+    }
+  }
+  return { ...finalized, payment_request_id: prepared.payment_request_id, flow_id: prepared.flow_id };
+}
+
+/** Claims each creditor independently: one failure never stops the others, and a payout collected by someone else counts. */
+export async function collectClaims(
+  readLegs: () => Promise<ReadonlyArray<{ creditor: HexAddress; allocated: bigint; paidOut: bigint }>>,
+  claim: (creditor: HexAddress) => Promise<`0x${string}`>,
+): Promise<{ claimTxHashes: `0x${string}`[]; claimedThisRun: Set<string>; claimFailures: Array<{ creditor: HexAddress; error: string }> }> {
+  const claimTxHashes: `0x${string}`[] = [];
+  const claimedThisRun = new Set<string>();
+  const claimFailures: Array<{ creditor: HexAddress; error: string }> = [];
+  for (const leg of await readLegs()) {
+    if (leg.allocated <= leg.paidOut) continue;
+    try {
+      claimTxHashes.push(await claim(leg.creditor));
+      claimedThisRun.add(leg.creditor.toLowerCase());
+    } catch (err) {
+      const fresh = (await readLegs()).find((l) => l.creditor.toLowerCase() === leg.creditor.toLowerCase());
+      if (fresh && fresh.paidOut >= fresh.allocated) continue; // another caller collected it meanwhile
+      claimFailures.push({ creditor: leg.creditor, error: (err as Error).message.split("\n")[0] });
+    }
+  }
+  return { claimTxHashes, claimedThisRun, claimFailures };
+}
+
+/**
+ * Combines a re-run's receipt with the attempt's earlier one: earlier sweep/settle/claim transactions are kept,
+ * and the HSP payment proof from the run that actually paid is never replaced by a run that only swept or claimed.
+ */
+export function mergeSettlementReceipt(
+  previous: LiveSettlementEvidence | undefined,
+  current: LiveSettlementEvidence,
+): LiveSettlementEvidence {
+  if (!previous) return current;
+  const onChain: LiveSettlementEvidence = {
+    ...current,
+    sweepTxHash: current.sweepTxHash === "not-needed" ? previous.sweepTxHash : current.sweepTxHash,
+    settleTxHash: current.settleTxHash === "not-needed" ? previous.settleTxHash : current.settleTxHash,
+    claimTxHashes: [...previous.claimTxHashes, ...current.claimTxHashes],
+    receiverBalanceBeforeSweepRaw: current.sweepTxHash === "not-needed" ? previous.receiverBalanceBeforeSweepRaw : current.receiverBalanceBeforeSweepRaw,
+    debtorBondBeforeRaw: previous.debtorBondBeforeRaw,
+    reusableBondIntact: previous.debtorBondBeforeRaw === current.debtorBondAfterRaw,
+  };
+  if (current.mode === "LIVE_HSP_QA_AND_ONCHAIN" || previous.mode !== "LIVE_HSP_QA_AND_ONCHAIN") return onChain;
+  return {
+    ...onChain,
+    mode: previous.mode,
+    paymentPlan: previous.paymentPlan,
+    orderId: previous.orderId,
+    paymentSafeObservedAtIso: previous.paymentSafeObservedAtIso,
+    paymentFinalizedObservedAtIso: previous.paymentFinalizedObservedAtIso,
+    attributionReported: previous.attributionReported,
+    hspQaReport: previous.hspQaReport,
+    payToHadZeroCodeBeforeSweep: previous.payToHadZeroCodeBeforeSweep,
+  };
 }

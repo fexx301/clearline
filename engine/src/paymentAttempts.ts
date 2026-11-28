@@ -1,18 +1,19 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { HexAddress, HspPreparePaymentReply } from "./types.ts";
 
 /**
  * One HSP payment attempt per debtor leg, written to disk BEFORE each step that can move money,
- * so a crash, timeout or re-run resumes the same order instead of paying the receiver twice.
+ * so a crash, timeout or re-run resumes the same order instead of authorizing a second payment.
  *
  * Stages, in order:
- *   ordering    → about to call create_order (no authorization exists yet)
- *   authorized  → finalize_payment sent the signature to HSP (a usable authorization exists)
- *   submitting  → about to call submit_payment
- *   paid        → query_payment reported payment-finalized
+ *   ordering     → about to call create_order (no signature exists yet)
+ *   authorizing  → about to send the signature to HSP (finalize_payment); outcome unknown until recorded
+ *   authorized   → finalize_payment returned; HSP holds a usable authorization
+ *   submitting   → about to call submit_payment
+ *   paid         → query_payment reported payment-finalized
  */
-export type AttemptStage = "ordering" | "authorized" | "submitting" | "paid";
+export type AttemptStage = "ordering" | "authorizing" | "authorized" | "submitting" | "paid";
 
 export interface PaymentAttempt {
   key: string;
@@ -25,6 +26,13 @@ export interface PaymentAttempt {
 
 export function attemptKey(chainId: number, clearinghouse: HexAddress, epochId: number, debtor: HexAddress): string {
   return `chain${chainId}-${clearinghouse.toLowerCase()}-epoch${epochId}-${debtor.toLowerCase()}`;
+}
+
+/** When the signed authorization stops being executable on-chain (EIP-3009 `validBefore`, Permit2 `deadline`). */
+export function authorizationExpiryUnix(prepared: HspPreparePaymentReply | undefined): number | undefined {
+  const msg = prepared?.eip712.message;
+  const raw = msg?.validBefore ?? msg?.deadline;
+  return raw === undefined ? undefined : Number(String(raw));
 }
 
 export class PaymentAttemptStore {
@@ -52,35 +60,81 @@ export class PaymentAttemptStore {
     renameSync(`${p}.tmp`, p);
     return full;
   }
+
+  /**
+   * Only one run may work on a debtor leg at a time. Refuses while another live process holds the lock;
+   * a lock left by a process that no longer exists is taken over. Returns the release function.
+   */
+  acquireLock(key: string, pid: number = process.pid): () => void {
+    const lockPath = join(this.dir, `${key}.lock`);
+    mkdirSync(this.dir, { recursive: true });
+    for (let tries = 0; tries < 2; tries++) {
+      try {
+        const fd = openSync(lockPath, "wx");
+        writeFileSync(fd, String(pid));
+        closeSync(fd);
+        return () => {
+          if (existsSync(lockPath) && readFileSync(lockPath, "utf8") === String(pid)) unlinkSync(lockPath);
+        };
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+        const holder = Number(readFileSync(lockPath, "utf8"));
+        if (isAlive(holder)) throw new Error(`Another run (pid ${holder}) is already working on ${key}`);
+        unlinkSync(lockPath); // stale lock from a crashed run
+      }
+    }
+    throw new Error(`Could not lock ${key}`);
+  }
+}
+
+function isAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
 }
 
 export type PaymentPlan =
-  /** Leg already settled on-chain: only settle/claim remain. */
+  /** Leg already settled (paid or liquidated) on-chain: only settle/claim remain. */
   | "already-settled"
   /** The receiver already holds the full amount: sweep, never pay again. */
   | "sweep-only"
   /** submit_payment may have reached HSP: poll the recorded order, never create another. */
   | "resume-poll"
-  /** HSP holds a signed authorization: ask Gate #2 again and submit the recorded order. */
+  /** HSP holds a signed authorization that has not been submitted: Gate #2, then submit the recorded order. */
   | "resume-submit"
-  /** No authorization was ever sent: safe to create a new order. */
+  /** A signature may have reached HSP but its outcome was never recorded: wait until it expires on-chain. */
+  | "await-authorization-expiry"
+  /** No usable authorization exists (none was sent, or the previous one expired unused): a new order is safe. */
   | "pay";
 
+/**
+ * Chooses the next step. A previous authorization is replaced only once the chain clock is past its
+ * expiry and the receiver is still unfunded, i.e. it can no longer move money. An HSP error such as
+ * 30043 alone never releases it.
+ */
 export function planPayment(args: {
   attempt: PaymentAttempt | undefined;
   legSettled: boolean;
   receiverBalanceRaw: bigint;
   legAmountRaw: bigint;
+  chainNowUnix: number;
 }): PaymentPlan {
   if (args.legSettled) return "already-settled";
   if (args.receiverBalanceRaw >= args.legAmountRaw) return "sweep-only";
-  switch (args.attempt?.stage) {
-    case "submitting":
-    case "paid":
-      return "resume-poll";
-    case "authorized":
-      return "resume-submit";
-    default:
-      return "pay";
+  const a = args.attempt;
+  if (!a || a.stage === "ordering") return "pay";
+
+  const expiry = authorizationExpiryUnix(a.prepared);
+  if (expiry !== undefined && args.chainNowUnix > expiry) return "pay"; // expired unused: cannot move money
+
+  if (a.stage === "paid") {
+    throw new Error(`HSP reported order ${a.orderId} finalized, but the receiver is not funded; investigate before paying again`);
   }
+  if (a.stage === "submitting") return "resume-poll";
+  if (a.stage === "authorized") return a.finalized ? "resume-submit" : "await-authorization-expiry";
+  return "await-authorization-expiry"; // authorizing: outcome unknown
 }

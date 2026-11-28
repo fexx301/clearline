@@ -13,12 +13,20 @@ import { buildCyclicAuditEpoch, buildSimulatedOperators } from "../desk.ts";
 import { verifyBeforeHspSigning, verifyEpochCompleteness } from "../firewall.ts";
 import { buildMockPreparePaymentReply, formatHspQaReport } from "../hspClient.ts";
 import { computeMultilateralNetting } from "../netting.ts";
-import { reconcileCreditorDeltas, signHspEip712Payload } from "../settleRunner.ts";
+import {
+  buildSubmitPaymentArgs,
+  collectClaims,
+  mergeSettlementReceipt,
+  reconcileCreditorDeltas,
+  signHspEip712Payload,
+  type LiveSettlementEvidence,
+} from "../settleRunner.ts";
 import { signObligationTicket, verifyObligationTicketSignature } from "../ticketAuth.ts";
 import { collectEpochApprovals, epochApprovalDigest, type EpochApprovalParams } from "../epochApproval.ts";
 import { verifyOnChainEpoch, type EpochReader } from "../onChainEpoch.ts";
 import { judgeFreshness } from "../liveDesk.ts";
 import { PaymentAttemptStore, attemptKey, planPayment } from "../paymentAttempts.ts";
+import type { HspPreparePaymentReply } from "../types.ts";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -606,7 +614,6 @@ test("Live epoch check refuses wrong chain, unopened epoch, root or amount misma
     expectedEpochRoot: root,
     expectedExcludedRoot: excluded,
     expectedNetDebitRaw: 182_000n,
-    minSecondsBeforeDeadline: 900,
   };
 
   const ok = await verifyOnChainEpoch(stub(), exp);
@@ -618,26 +625,36 @@ test("Live epoch check refuses wrong chain, unopened epoch, root or amount misma
   await assert.rejects(verifyOnChainEpoch(stub({ openedAt: 0n }), exp), /never opened/);
   await assert.rejects(verifyOnChainEpoch(stub({ root: `0x${"cc".repeat(32)}` }), exp), /epochRoot/);
   await assert.rejects(verifyOnChainEpoch(stub({ amount: 182_001n }), exp), /On-chain leg is 182001/);
-  await assert.rejects(verifyOnChainEpoch(stub({ deadline: 1_000_500n }), exp), /deadline/);
+  // The deadline is reported, not enforced here: the runner applies its buffer only to new authorizations
+  assert.equal((await verifyOnChainEpoch(stub({ deadline: 1_000_500n }), exp)).secondsLeft, 500);
 });
 
-test("Payment attempts: a retry never creates a second order while an authorization may be live", () => {
+test("Payment attempts: one live authorization per leg, replaced only after it expires unused; one run at a time", () => {
   const dir = mkdtempSync(join(tmpdir(), "clearline-attempts-"));
   const store = new PaymentAttemptStore(dir);
   const key = attemptKey(177, "0x00000000000000000000000000000000000000C1", 1, "0x1000000000000000000000000000000000000001");
-  const base = { legSettled: false, receiverBalanceRaw: 0n, legAmountRaw: 182_000n };
+  const prepared = { eip712: { message: { validBefore: "1000" } } } as unknown as HspPreparePaymentReply;
+  const base = { legSettled: false, receiverBalanceRaw: 0n, legAmountRaw: 182_000n, chainNowUnix: 900 };
+  const plan = (stage?: "ordering" | "authorizing" | "authorized" | "submitting" | "paid", extra: Partial<typeof base> = {}) => {
+    if (stage) store.save({ key, stage, orderId: "O1", prepared, finalized: stage === "authorized" ? { ok: true } : undefined });
+    return planPayment({ ...base, ...extra, attempt: stage ? store.load(key) : undefined });
+  };
 
-  assert.equal(planPayment({ ...base, attempt: store.load(key) }), "pay");
-  store.save({ key, stage: "ordering", orderId: "O1" });
-  assert.equal(planPayment({ ...base, attempt: store.load(key) }), "pay", "no authorization sent yet");
-  store.save({ key, stage: "authorized", orderId: "O1" });
-  assert.equal(planPayment({ ...base, attempt: store.load(key) }), "resume-submit");
-  store.save({ key, stage: "submitting", orderId: "O1" });
-  assert.equal(planPayment({ ...base, attempt: store.load(key) }), "resume-poll");
+  assert.equal(plan(), "pay");
+  assert.equal(plan("ordering"), "pay", "no signature sent yet");
+  assert.equal(plan("authorizing"), "await-authorization-expiry", "signature may have reached HSP");
+  assert.equal(plan("authorized"), "resume-submit");
+  assert.equal(plan("submitting"), "resume-poll");
   assert.equal(store.load(key)?.orderId, "O1", "same order is resumed");
+  assert.equal(plan("submitting", { chainNowUnix: 1001 }), "pay", "expired unused on-chain: safe to replace");
+  assert.equal(plan("authorizing", { receiverBalanceRaw: 182_000n }), "sweep-only");
+  assert.equal(plan(undefined, { legSettled: true }), "already-settled");
+  assert.throws(() => plan("paid"), /receiver is not funded/);
 
-  assert.equal(planPayment({ ...base, attempt: store.load(key), receiverBalanceRaw: 182_000n }), "sweep-only");
-  assert.equal(planPayment({ ...base, attempt: undefined, legSettled: true }), "already-settled");
+  const release = store.acquireLock(key);
+  assert.throws(() => store.acquireLock(key, process.pid + 1), /Another run/);
+  release();
+  store.acquireLock(key)();
 });
 
 test("VeriCheck freshness: a delivered block more than 30s behind the live head is struck; missing data is unverified", () => {
@@ -646,4 +663,44 @@ test("VeriCheck freshness: a delivered block more than 30s behind the live head 
   assert.deepEqual(judgeFreshness(head, { timestampUnix: head - 30 }), { verdict: "FINALIZED", lagSec: 30 });
   assert.deepEqual(judgeFreshness(head, { timestampUnix: head - 31 }), { verdict: "DISPUTED", lagSec: 31 });
   assert.deepEqual(judgeFreshness(head, null), { verdict: "UNVERIFIED", lagSec: null });
+});
+
+test("Settlement runner: a failed middle claim never stops later creditors, a re-run keeps the HSP proof, submit ids can't be overridden", async () => {
+  const A = "0x000000000000000000000000000000000000000a" as HexAddress;
+  const B = "0x000000000000000000000000000000000000000b" as HexAddress;
+  const C = "0x000000000000000000000000000000000000000c" as HexAddress;
+  const legs = new Map([A, B, C].map((c) => [c, { creditor: c, allocated: 100n, paidOut: 0n }]));
+  const readLegs = async () => [...legs.values()].map((l) => ({ ...l }));
+  const claimed = await collectClaims(readLegs, async (creditor) => {
+    if (creditor === B) throw new Error("execution reverted: BLOCKED");
+    legs.get(creditor)!.paidOut = 100n;
+    return `0x${"11".repeat(32)}`;
+  });
+  assert.deepEqual([...claimed.claimedThisRun], [A.toLowerCase(), C.toLowerCase()], "C still collected after B failed");
+  assert.equal(claimed.claimFailures.length, 1);
+  assert.equal(claimed.claimFailures[0].creditor, B);
+
+  // B's claim "fails" because someone else already collected it: not a failure
+  legs.get(B)!.paidOut = 0n;
+  const raced = await collectClaims(readLegs, async () => {
+    legs.get(B)!.paidOut = 100n;
+    throw new Error("NothingToClaim");
+  });
+  assert.equal(raced.claimFailures.length, 0);
+
+  const live = { mode: "LIVE_HSP_QA_AND_ONCHAIN", orderId: "O1", attributionReported: "true", hspQaReport: { paymentStatus: "payment-finalized" }, paymentFinalizedObservedAtIso: "t", claimTxHashes: ["0x1"], sweepTxHash: "0xs", settleTxHash: "0xe", debtorBondBeforeRaw: "50000" } as unknown as LiveSettlementEvidence;
+  const rerun = { mode: "ONCHAIN_SETTLEMENT_ONLY", orderId: "none", attributionReported: "not-queried", claimTxHashes: ["0x2"], sweepTxHash: "not-needed", settleTxHash: "not-needed", debtorBondAfterRaw: "50000" } as unknown as LiveSettlementEvidence;
+  const merged = mergeSettlementReceipt(live, rerun);
+  assert.equal(merged.mode, "LIVE_HSP_QA_AND_ONCHAIN");
+  assert.equal(merged.orderId, "O1");
+  assert.equal(merged.attributionReported, "true");
+  assert.deepEqual(merged.claimTxHashes, ["0x1", "0x2"]);
+  assert.equal(merged.sweepTxHash, "0xs");
+
+  const prepared = { payment_request_id: "PR1", flow_id: "F1", token_total_raw: "182000" } as unknown as HspPreparePaymentReply;
+  const args = buildSubmitPaymentArgs(prepared, { signed_payload: "x" }, { orderId: "O1", payTo: A });
+  assert.equal(args.payment_request_id, "PR1");
+  assert.equal(args.flow_id, "F1");
+  assert.throws(() => buildSubmitPaymentArgs(prepared, { payment_request_id: "PR2" }, { orderId: "O1", payTo: A }), /recorded value is PR1/);
+  assert.throws(() => buildSubmitPaymentArgs(prepared, { pay_to: B }, { orderId: "O1", payTo: A }), /pay_to/);
 });

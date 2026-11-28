@@ -24,8 +24,6 @@ export interface OnChainEpochExpectation {
   expectedEpochRoot: string;
   expectedExcludedRoot: string;
   expectedNetDebitRaw: bigint;
-  /** Refuse to start or continue a payment this close to the deadline. */
-  minSecondsBeforeDeadline: number;
 }
 
 export interface OnChainEpochState {
@@ -33,7 +31,10 @@ export interface OnChainEpochState {
   epochRoot: string;
   legAmountRaw: bigint;
   legSettled: boolean;
+  /** True when the leg was settled by liquidation (default waterfall), not by payment. */
+  legDefaulted: boolean;
   epochSettled: boolean;
+  chainNowUnix: number;
   settlementDeadline: number;
   secondsLeft: number;
 }
@@ -41,8 +42,8 @@ export interface OnChainEpochState {
 /**
  * Checks the live chain, not a local fixture, before any payment step:
  * right chain, a deployed clearinghouse, an opened epoch whose roots match the debtor's own recomputation,
- * and a debtor leg for exactly the expected amount with time left before the deadline.
- * Returns the leg's state; throws on any mismatch.
+ * and a debtor leg for exactly the expected amount. Returns the leg's state and time left before the deadline;
+ * the caller decides which steps need a deadline buffer. Throws on any mismatch.
  */
 export async function verifyOnChainEpoch(client: EpochReader, exp: OnChainEpochExpectation): Promise<OnChainEpochState> {
   const rpcChainId = await client.getChainId();
@@ -73,7 +74,7 @@ export async function verifyOnChainEpoch(client: EpochReader, exp: OnChainEpochE
     abi: EPOCH_READ_ABI,
     functionName: "getEpochDebtors",
     args: [BigInt(exp.epochId)],
-  })) as ReadonlyArray<{ debtor: HexAddress; amount: bigint; settled: boolean }>;
+  })) as ReadonlyArray<{ debtor: HexAddress; amount: bigint; settled: boolean; defaulted: boolean }>;
   const leg = legs.find((l) => l.debtor.toLowerCase() === exp.debtor.toLowerCase());
   if (!leg) throw new Error(`${exp.debtor} has no debtor leg in epoch #${exp.epochId}`);
   if (leg.amount !== exp.expectedNetDebitRaw) {
@@ -82,16 +83,15 @@ export async function verifyOnChainEpoch(client: EpochReader, exp: OnChainEpochE
 
   const now = Number((await client.getBlock()).timestamp);
   const secondsLeft = Number(deadline) - now;
-  if (!leg.settled && secondsLeft < exp.minSecondsBeforeDeadline) {
-    throw new Error(`Only ${secondsLeft}s left before epoch #${exp.epochId}'s deadline; refusing to pay (liquidation risk)`);
-  }
 
   return {
     token,
     epochRoot,
     legAmountRaw: leg.amount,
     legSettled: leg.settled,
+    legDefaulted: leg.defaulted,
     epochSettled,
+    chainNowUnix: now,
     settlementDeadline: Number(deadline),
     secondsLeft,
   };
