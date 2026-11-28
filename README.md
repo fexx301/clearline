@@ -68,8 +68,10 @@ clearline/
 │       ├── firewall.ts                   # Debtor signing firewall + participant verifyEpochCompleteness() anti-omission check
 │       ├── hspClient.ts                  # Strict 8-tool Streamable HTTP HSP MCP client + §8 QA Report
 │       ├── hskReader.ts                  # Live HashKey Chain Mainnet (177) RPC + Blockscout + HSKSwap reader
+│       ├── liveDesk.ts                   # Live 5-wallet audit runner against real Chain 177 RPC/Blockscout/HSKSwap
+│       ├── settleRunner.ts               # End-to-end live HSP 8-tool payment + CREATE2 sweep + creditor reconciliation
 │       ├── desk.ts                       # 5-wallet cyclic due-diligence epoch generator (exact 1:1 raw units)
-│       └── cli.ts                        # `demo:epoch` and `probe:hsp` CLI entrypoints
+│       └── cli.ts                        # `demo:epoch`, `live:desk`, `probe:hsp`, and `hsp:settle` CLI entrypoints
 └── web/
     ├── index.html                        # Zero-wallet interactive Judge Console
     ├── styles.css                        # Crisp institutional clearing UI
@@ -104,17 +106,22 @@ Inside the Console:
 ## Reproducing All Automated Tests
 
 ```bash
-# 1. Clearing engine, serialized reservations, anti-omission & firewall tests (7/7)
-cd clearline/engine && npm test && npm run demo:epoch
+# 1. Clearing engine, serialized reservations, anti-omission, firewall & reconciliation tests (8/8)
+cd clearline/engine && npm ci && npm test && npm run demo:epoch
 
-# 2. Foundry unit (9), 256-run fuzz, and 5 stateful solvency invariants (20,480 calls)
+# 2. Live 5-wallet due-diligence audit against real HashKey Chain Mainnet (177) RPC, Blockscout & HSKSwap
+cd clearline/engine && npm run live:desk -- --persist
+
+# 3. Foundry unit (9), 256-run fuzz, and 5 stateful solvency invariants (20,480 calls)
 forge test --root clearline/contracts -vv
 
-# 3. Live HashKey Chain Mainnet (177) fork against REAL USDT (0xf1b5...) and USDC.e (0x054e...)
+# 4. Live HashKey Chain Mainnet (177) fork against REAL USDT (0xf1b5...) and USDC.e (0x054e...)
 forge test --root clearline/contracts --match-contract ClearlineMainnetForkTest --fork-url https://mainnet.hsk.xyz -vv
 
-# 4. Day-1 Live HSP QA probe (once IP allowlisting is active)
+# 5. Day-1 Live HSP QA probe & end-to-end settlement + CREATE2 sweep + creditor reconciliation (once IP allowlisted)
 cd clearline/engine && npm run probe:hsp
+# Then with SETTLEMENT_RPC_URL, CLEARINGHOUSE_ADDRESS, DEBTOR_PRIVATE_KEY:
+# npm run hsp:settle
 ```
 
 ---
@@ -126,8 +133,9 @@ cd clearline/engine && npm run probe:hsp
 | Foundry Unit + Fuzz Tests | **PASS (9/9)** | `ClearlineClearinghouseTest` incl. 256-run Cover-1 fuzz + `test_postDefault_Cover1AutoThrottle_And_Replenishment` |
 | Foundry Stateful Invariants | **PASS (5/5)** | **20,480 calls** (`solvency`, `initialMarginConservation`, `honestMemberBondUntouched`, `activeNetDebitWithinMarginCap`, `maxNetDebitRespectsCover1Throttle`) |
 | Live HashKey Mainnet (`177`) Fork Test | **PASS (2/2)** | Real mainnet USDT (`0xf1b50ed67a9e2cc94ad3c477779e2d4cbfff9029`) clearing + default waterfall + real USDC.e (`0x054ed45810DbBAb8B27668922D110669c9D88D0a`) |
-| Clearing Engine & Integrity Tests | **PASS (7/7)** | Canonical JSON, Merkle proofs, 1,000-shuffle order independence, `CONCURRENT_CAPACITY_CONFLICT`, `COVER1_POOL_UNDERFUNDED`, `TICKET_OMITTED_FROM_EPOCH`, firewall & §8 QA Report |
-| Live HSP QA Payment + Sweep + Reconcile | **Pending IP allowlist** | Row 20 submitted to official HSP QA Access Request sheet; next milestone: complete 1 small real HSP payment to predicted CREATE2 receiver, sweep it, and reconcile creditor balances on-chain |
+| Clearing Engine & Integrity Tests | **PASS (8/8)** | Canonical JSON, Merkle proofs, 1,000-shuffle order independence, `CONCURRENT_CAPACITY_CONFLICT`, `COVER1_POOL_UNDERFUNDED`, `TICKET_OMITTED_FROM_EPOCH`, firewall, §8 QA Report, and exact 1:1 creditor balance reconciliation |
+| Live 5-Wallet Chain `177` Audit | **PASS (live)** | [evidence/live-desk-run.json](./evidence/live-desk-run.json) — live block `#30,751,362`, verified Blockscout USDT ABI (21 functions), live HSKSwap `WHSK/USDT` pool reserves, real `T23`/`T24` SLA checks, 5/5 anti-omission checks passed |
+| Live HSP QA Payment + Sweep + Reconcile | **Pending IP allowlist (`35.172.8.17`)** | `settleRunner.ts` armed on `35.172.8.17`; awaiting HSP QA Cloudflare allowlist for Row 20 (`35.172.8.17`) |
 
 ---
 

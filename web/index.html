@@ -333,6 +333,21 @@
             </aside>
           </div>
 
+          <!-- Live 5-Wallet Audit Output Panel (real HashKey Chain 177 RPC + Blockscout + HSKSwap) -->
+          <div class="card" style="margin-bottom:20px" id="liveDeskPanel">
+            <div class="ledger-head" style="margin-bottom:12px">
+              <div>
+                <span class="badge badge-emerald">LIVE CHAIN 177 AUDIT OUTPUT</span>
+                <h3 style="margin-top:8px">5 Simulated Vendor Wallets Reading Real HashKey Chain Data</h3>
+                <p class="muted text-sm" style="margin:0" id="liveDeskSubtitle">
+                  Fetching live HashKey Chain Mainnet (177) RPC, Blockscout ABI, and HSKSwap WHSK/USDT reserves...
+                </p>
+              </div>
+              <button class="btn btn-secondary btn-sm" id="runLiveDeskBtn" type="button">Re-Run Live Audit</button>
+            </div>
+            <div class="live-findings-grid" id="liveFindingsGrid"></div>
+          </div>
+
           <!-- Obligation Ticket Ledger -->
           <div class="ledger-card card">
             <div class="ledger-head">
@@ -540,7 +555,7 @@
             </article>
 
             <article class="card">
-              <span class="badge badge-emerald">7 / 7 ENGINE PASS</span>
+              <span class="badge badge-emerald">8 / 8 ENGINE PASS</span>
               <h3>Clearing Engine &amp; 8-Tool HSP Client</h3>
               <ul class="evidence-list">
                 <li><strong>Order Independence &amp; Anti-Omission:</strong> 1,000 random shuffles produce identical <code class="inline-code">epochRoot</code>; hash-chained Admission Receipts let creditors &amp; debtors catch dropped tickets (<code class="inline-code">TICKET_OMITTED_FROM_EPOCH</code>).</li>

@@ -237,6 +237,53 @@ async function refreshLiveChain() {
   }
 }
 
+async function refreshLiveDesk(forceRefresh = false) {
+  const grid = document.getElementById("liveFindingsGrid");
+  const subtitle = document.getElementById("liveDeskSubtitle");
+  if (!grid || !subtitle) return;
+
+  subtitle.textContent = "Running live 5-wallet audit against HashKey Chain Mainnet (177) RPC, Blockscout & HSKSwap...";
+
+  let report = null;
+  try {
+    const res = await fetch(`/api/live-desk${forceRefresh ? "?refresh=1" : ""}`);
+    if (res.ok) {
+      const payload = await res.json();
+      if (payload.ok && payload.report) report = payload.report;
+    }
+  } catch {
+    // Pure static fallback handled below
+  }
+
+  if (report && Array.isArray(report.vendorFindings)) {
+    const snap = report.liveChainSnapshot;
+    const antiCount = (report.antiOmissionChecks ?? []).filter((a) => a.passed).length;
+    subtitle.textContent = `Live snapshot @ block #${snap.blockNumber.toLocaleString()} (${snap.gasPriceGwei} gwei) · ${antiCount}/5 operators passed hash-chained anti-omission verification.`;
+    grid.innerHTML = report.vendorFindings
+      .map(
+        (f) => `
+      <div class="finding-tile">
+        <span class="mono text-xs strong-emerald">${f.operatorLabel}</span>
+        <p>${f.summary}</p>
+      </div>
+    `,
+      )
+      .join("");
+  } else {
+    subtitle.textContent = "Static hosting mode — live 5-wallet audit runs via /api/live-desk when served with node web/server.ts.";
+    grid.innerHTML = state.operators
+      .map(
+        (op) => `
+      <div class="finding-tile">
+        <span class="mono text-xs strong-emerald">${op.label}</span>
+        <p>${op.role}. Bond ${fmtUsd(op.initialMarginRaw)}, net ${op.netDeltaRaw > 0 ? "+" : ""}${fmtUsd(op.netDeltaRaw)}.</p>
+      </div>
+    `,
+      )
+      .join("");
+  }
+}
+
 /* ============================================================
    GRAPH RENDERER (SVG Gross / Tab / Net Multilateral Collapse)
    ============================================================ */
@@ -1102,7 +1149,13 @@ function initEvents() {
 
   document.getElementById("refreshChainBtn").addEventListener("click", () => {
     refreshLiveChain();
+    refreshLiveDesk(true);
   });
+
+  const liveDeskBtn = document.getElementById("runLiveDeskBtn");
+  if (liveDeskBtn) {
+    liveDeskBtn.addEventListener("click", () => refreshLiveDesk(true));
+  }
 
   setInterval(() => {
     if (state.quoteSeconds > 0 && state.hspStep < 2) {
@@ -1119,3 +1172,4 @@ renderHspFlow();
 renderPlayground();
 hydrateFromApi();
 refreshLiveChain();
+refreshLiveDesk(false);

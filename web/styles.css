@@ -695,6 +695,33 @@ h3 {
 }
 
 /* LEDGER */
+.live-findings-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 10px;
+}
+
+.finding-tile {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.finding-tile strong {
+  font-size: 13px;
+}
+
+.finding-tile p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-secondary);
+}
+
 .ledger-head {
   display: flex;
   align-items: flex-start;
@@ -1098,6 +1125,9 @@ h3 {
   .default-grid,
   .evidence-grid {
     grid-template-columns: 1fr;
+  }
+  .live-findings-grid {
+    grid-template-columns: 1fr 1fr;
   }
   .telemetry-strip {
     grid-template-columns: 1fr 1fr;
