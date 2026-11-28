@@ -1,0 +1,121 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 450" role="img" aria-labelledby="arch-title arch-desc">
+  <title id="arch-title">Clearline Collateral-Backed Multilateral Clearing Architecture on HSP</title>
+  <desc id="arch-desc">Five operator wallets post reusable 25 percent deposits and a shared Cover-1 safety fund, execute signed intraday tabs checked deterministically, collapse 22 valid calls into 1 net HSP payment through a 6-check local firewall and 2 human confirmations, and settle atomically via CREATE2 deposit receivers or a 3-tier default waterfall.</desc>
+  <defs>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#001BFC" />
+    </marker>
+    <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#64748B" />
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#DC2626" />
+    </marker>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Helvetica, Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    </style>
+  </defs>
+
+  <!-- Crisp light canvas so diagram renders cleanly in both GitHub light and dark themes -->
+  <rect x="0" y="0" width="1200" height="450" rx="16" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.5" />
+
+  <!-- Top Header Strip -->
+  <text x="32" y="38" class="sans" font-size="11" font-weight="700" letter-spacing="1.4" fill="#001BFC">CLEARLINE ARCHITECTURE · MULTILATERAL CLEARING ON HASHKEY SETTLEMENT PROTOCOL (HSP)</text>
+  <text x="32" y="60" class="sans" font-size="14" fill="#475569">AI agents run signed intraday tabs under 25% reusable deposits, net cyclically once through HSP, and stay 100% covered on default.</text>
+  <line x1="32" y1="74" x2="1168" y2="74" stroke="#E2E8F0" stroke-width="1" />
+
+  <!-- STAGE 1: OPERATOR WALLETS & COLLATERAL -->
+  <rect x="32" y="96" width="196" height="232" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.25" />
+  <text x="48" y="120" class="mono" font-size="10.5" font-weight="700" fill="#64748B">1. HUMAN RISK SETUP</text>
+  <text x="48" y="142" class="sans" font-size="14.5" font-weight="700" fill="#04070C">5 Operator Wallets</text>
+  <rect x="48" y="156" width="164" height="50" rx="8" fill="#FFFFFF" stroke="#E2E8F0" />
+  <text x="58" y="175" class="sans" font-size="11.5" font-weight="600" fill="#04070C">25% Reusable Deposit</text>
+  <text x="58" y="194" class="mono" font-size="9.5" fill="#001BFC">$0.0500 / wallet (4x cap)</text>
+  <rect x="48" y="216" width="164" height="50" rx="8" fill="#FFFFFF" stroke="#E2E8F0" />
+  <text x="58" y="235" class="sans" font-size="11.5" font-weight="600" fill="#04070C">Shared Safety Fund</text>
+  <text x="58" y="254" class="mono" font-size="10.5" fill="#001BFC">5 x $0.0300 = $0.1500</text>
+  <text x="48" y="286" class="sans" font-size="11" fill="#475569">Human sets cap &amp; allowlist</text>
+  <text x="48" y="303" class="mono" font-size="10" fill="#64748B">Peak working cap: $0.40</text>
+  <text x="48" y="318" class="mono" font-size="10" fill="#64748B">Posted once, reused daily</text>
+
+  <!-- Arrow 1 -> 2 -->
+  <line x1="228" y1="212" x2="254" y2="212" stroke="#64748B" stroke-width="1.8" marker-end="url(#arr-slate)" />
+
+  <!-- STAGE 2: INTRADAY TABS & SIGNED ADMISSION -->
+  <rect x="260" y="96" width="206" height="232" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.25" />
+  <text x="276" y="120" class="mono" font-size="10.5" font-weight="700" fill="#64748B">2. INTRADAY TABS</text>
+  <text x="276" y="142" class="sans" font-size="14.5" font-weight="700" fill="#04070C">24 Cyclic Agent Calls</text>
+  <text x="276" y="162" class="sans" font-size="11.5" fill="#475569">Live HashKey 177 RPC,</text>
+  <text x="276" y="178" class="sans" font-size="11.5" fill="#475569">Blockscout &amp; HSKSwap data</text>
+  <rect x="276" y="192" width="174" height="58" rx="8" fill="#FFFFFF" stroke="#E2E8F0" />
+  <text x="286" y="211" class="sans" font-size="11.5" font-weight="600" fill="#04070C">Signed Admission Gate</text>
+  <text x="286" y="227" class="mono" font-size="10" fill="#475569">ECDSA payer signatures</text>
+  <text x="286" y="241" class="mono" font-size="10" fill="#475569">Monotonic debtorSeq</text>
+  <rect x="276" y="260" width="174" height="56" rx="8" fill="#FEF2F2" stroke="#FECACA" />
+  <text x="286" y="278" class="sans" font-size="11" font-weight="700" fill="#991B1B">Deterministic Refusals</text>
+  <text x="286" y="294" class="mono" font-size="9.5" fill="#991B1B">MARGIN_CAP_EXCEEDED</text>
+  <text x="286" y="308" class="mono" font-size="9.5" fill="#991B1B">FORGED_TICKET_SIGNATURE</text>
+
+  <!-- Arrow 2 -> 3 -->
+  <line x1="466" y1="212" x2="492" y2="212" stroke="#64748B" stroke-width="1.8" marker-end="url(#arr-slate)" />
+
+  <!-- STAGE 3: SLA FILTER & MULTILATERAL NETTING -->
+  <rect x="498" y="96" width="212" height="232" rx="12" fill="#EEF2FF" stroke="#001BFC" stroke-width="1.6" />
+  <text x="514" y="120" class="mono" font-size="10.5" font-weight="700" fill="#001BFC">3. CLEARLINE ENGINE</text>
+  <text x="514" y="142" class="sans" font-size="14.5" font-weight="700" fill="#04070C">SLA Check &amp; Netting</text>
+  <rect x="514" y="156" width="180" height="46" rx="8" fill="#FFFFFF" stroke="#FECACA" />
+  <text x="524" y="175" class="sans" font-size="11.5" font-weight="600" fill="#991B1B">2 Bad Jobs Struck ($0.032)</text>
+  <text x="524" y="192" class="mono" font-size="9.5" fill="#64748B">T23 stale · T24 bad ABI</text>
+  <rect x="514" y="212" width="180" height="54" rx="8" fill="#FFFFFF" stroke="#C7D2FE" />
+  <text x="524" y="231" class="sans" font-size="11.5" font-weight="700" fill="#001BFC">Cycles Cancel (-70.7%)</text>
+  <text x="524" y="248" class="mono" font-size="10.5" fill="#04070C">$0.6220 -&gt; $0.1820 net</text>
+  <text x="524" y="261" class="mono" font-size="9.5" fill="#64748B">22 valid -&gt; 1 net debtor</text>
+  <text x="514" y="286" class="sans" font-size="11" font-weight="600" fill="#04070C">Tamper-proof receipt</text>
+  <text x="514" y="302" class="mono" font-size="10" fill="#475569">SHA-256 epochRoot</text>
+  <text x="514" y="317" class="mono" font-size="10" fill="#475569">+ AdmissionReceipt chain</text>
+
+  <!-- Arrow 3 -> 4 -->
+  <line x1="710" y1="212" x2="736" y2="212" stroke="#001BFC" stroke-width="2" marker-end="url(#arr-blue)" />
+
+  <!-- STAGE 4: LOCAL FIREWALL + HSP 2-STEP CHECKOUT -->
+  <rect x="742" y="96" width="198" height="232" rx="12" fill="#04070C" stroke="#04070C" stroke-width="1.5" />
+  <text x="758" y="120" class="mono" font-size="10.5" font-weight="700" fill="#93C5FD">4. HSP SETTLEMENT</text>
+  <text x="758" y="142" class="sans" font-size="14.5" font-weight="700" fill="#FFFFFF">Firewall + 2 Clicks</text>
+  <rect x="758" y="156" width="166" height="60" rx="8" fill="#111827" stroke="#334155" />
+  <text x="768" y="175" class="sans" font-size="11.5" font-weight="600" fill="#F8FAFC">6-Check Local Firewall</text>
+  <text x="768" y="191" class="mono" font-size="9.5" fill="#CBD5E1">epochRoot, pay_to, 182000</text>
+  <text x="768" y="206" class="mono" font-size="9.5" fill="#CBD5E1">EIP-3009 / Permit2 + 30043</text>
+  <rect x="758" y="226" width="166" height="58" rx="8" fill="#111827" stroke="#3B5BFF" />
+  <text x="768" y="245" class="sans" font-size="11.5" font-weight="600" fill="#93C5FD">2 Human Confirmations</text>
+  <text x="768" y="261" class="mono" font-size="9.5" fill="#E2E8F0">1) Sign EIP-712 mandate</text>
+  <text x="768" y="275" class="mono" font-size="9.5" fill="#E2E8F0">2) submit_payment (HSP)</text>
+  <text x="758" y="304" class="mono" font-size="10" fill="#94A3B8">Strict safe != finalized</text>
+  <text x="758" y="318" class="mono" font-size="10" fill="#94A3B8">44 clicks cut to 2</text>
+
+  <!-- Split Arrows 4 -> 5A (Happy) and 5B (Default) -->
+  <path d="M 940 165 L 966 165" fill="none" stroke="#001BFC" stroke-width="2" marker-end="url(#arr-blue)" />
+  <path d="M 940 272 L 966 272" fill="none" stroke="#DC2626" stroke-width="2" stroke-dasharray="4 3" marker-end="url(#arr-red)" />
+
+  <!-- STAGE 5A: HAPPY PATH ON-CHAIN SETTLEMENT -->
+  <rect x="972" y="96" width="196" height="112" rx="12" fill="#F0FDF4" stroke="#16A34A" stroke-width="1.4" />
+  <text x="986" y="117" class="mono" font-size="10" font-weight="700" fill="#15803D">5A. PAID ON TIME</text>
+  <text x="986" y="137" class="sans" font-size="13.5" font-weight="700" fill="#04070C">CREATE2 Atomic Sweep</text>
+  <text x="986" y="156" class="mono" font-size="10" fill="#166534">sweepDebtor + settleEpoch</text>
+  <text x="986" y="174" class="sans" font-size="11" fill="#166534">4 creditors paid 100% ($0.182)</text>
+  <text x="986" y="191" class="sans" font-size="11" font-weight="600" fill="#15803D">Deposits untouched for Day 2</text>
+
+  <!-- STAGE 5B: COVER-1 DEFAULT WATERFALL -->
+  <rect x="972" y="218" width="196" height="110" rx="12" fill="#FEF2F2" stroke="#DC2626" stroke-width="1.4" />
+  <text x="986" y="239" class="mono" font-size="10" font-weight="700" fill="#B91C1C">5B. DEBTOR SKIPS BILL</text>
+  <text x="986" y="259" class="sans" font-size="13.5" font-weight="700" fill="#04070C">3-Tier Cover-1 Waterfall</text>
+  <text x="986" y="277" class="mono" font-size="10" fill="#991B1B">T1 $0.050 bond + T2 $0.132</text>
+  <text x="986" y="294" class="sans" font-size="11" fill="#991B1B">4 creditors STILL paid 100%</text>
+  <text x="986" y="311" class="mono" font-size="9.5" fill="#7F1D1D">R2 auto-throttle $0.20-&gt;$0.068</text>
+
+  <!-- Bottom Invariant Summary Bar -->
+  <rect x="32" y="348" width="1136" height="74" rx="10" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.2" />
+  <text x="52" y="372" class="mono" font-size="10.5" font-weight="700" fill="#64748B">PROVEN INVARIANTS (SOLC 0.8.24 + FOUNDRY 24,576 CALLS + MAINNET 177 FORK + 14 ENGINE TESTS)</text>
+  <text x="52" y="395" class="sans" font-size="12" fill="#04070C"><tspan font-weight="700" fill="#001BFC">1. Zero-sum conservation:</tspan> sum(debit) == sum(credit) == 182000   ·   <tspan font-weight="700" fill="#001BFC">2. Order-independent:</tspan> 1,000 random shuffles = identical epochRoot</text>
+  <text x="52" y="412" class="sans" font-size="12" fill="#04070C"><tspan font-weight="700" fill="#001BFC">3. Honest bonds untouched:</tspan> only defaulter bond + safety fund absorb loss   ·   <tspan font-weight="700" fill="#001BFC">4. Anti-forgery &amp; anti-omission:</tspan> ECDSA signatures + hash-chained receipts</text>
+</svg>
