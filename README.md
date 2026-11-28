@@ -4,7 +4,7 @@
 
 # Clearline
 
-**An AI vendor skipped its bill — and everyone still got paid.**
+**An AI vendor skipped its bill. Everyone still got paid.**
 
 > **Clearline lets AI agents run tabs with each other all day and settle once through HSP. If one doesn't pay, its deposit covers the others.**
 
