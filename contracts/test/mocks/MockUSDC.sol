@@ -88,12 +88,27 @@ contract MockUSDC {
         _transfer(from, to, value);
     }
 
+    // Test switches: a USDT-style blocklist and a fee-on-transfer token.
+    mapping(address => bool) public blocked;
+    uint256 public transferFee;
+
+    function setBlocked(address account, bool isBlocked) external {
+        blocked[account] = isBlocked;
+    }
+
+    function setTransferFee(uint256 fee) external {
+        transferFee = fee;
+    }
+
     function _transfer(address from, address to, uint256 amount) internal {
+        require(!blocked[from] && !blocked[to], "BLOCKED");
         require(balanceOf[from] >= amount, "INSUFFICIENT_BALANCE");
+        uint256 fee = transferFee < amount ? transferFee : amount;
         unchecked {
             balanceOf[from] -= amount;
-            balanceOf[to] += amount;
+            balanceOf[to] += amount - fee;
+            totalSupply -= fee;
         }
-        emit Transfer(from, to, amount);
+        emit Transfer(from, to, amount - fee);
     }
 }

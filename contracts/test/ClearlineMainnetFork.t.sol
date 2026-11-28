@@ -75,6 +75,7 @@ contract ClearlineMainnetForkTest is EpochApprovals {
         uint256 aBefore = usdt.balanceOf(auditScan);
         ch.sweepDebtor(ep1, deskBroker);
         ch.settleEpoch(ep1);
+        _claimAll(ch, ep1);
         assertEq(usdt.balanceOf(auditScan) - aBefore, 66_000, "AuditScan paid real mainnet USDT");
         assertEq(ch.initialMargin(deskBroker), 50_000, "Bond reusable for Epoch 2");
 
@@ -85,6 +86,7 @@ contract ClearlineMainnetForkTest is EpochApprovals {
         uint256 dBefore = usdt.balanceOf(depthSight);
         ch.liquidateDefault(ep2, deskBroker);
         ch.settleEpoch(ep2);
+        _claimAll(ch, ep2);
         assertEq(usdt.balanceOf(depthSight) - dBefore, 58_000, "DepthSight paid 100% via Cover-1 waterfall");
         assertEq(ch.totalDefaultFund(), 18_000, "Exact $0.0180 left in Cover-1 Default Fund");
     }

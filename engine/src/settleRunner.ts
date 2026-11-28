@@ -25,6 +25,8 @@ const CLEARINGHOUSE_ABI = parseAbi([
   "function predictDebtorReceiver(uint256 epochId, address debtor) view returns (address)",
   "function sweepDebtor(uint256 epochId, address debtor) external",
   "function settleEpoch(uint256 epochId) external",
+  "function claimFor(uint256 epochId, address creditor) external returns (uint256)",
+  "function getEpochCreditors(uint256 epochId) view returns ((address creditor, uint256 amount, uint256 allocated, uint256 paidOut)[])",
 ]);
 
 const ERC20_ABI = parseAbi(["function balanceOf(address owner) view returns (uint256)"]);
@@ -84,6 +86,7 @@ export interface LiveSettlementEvidence {
   receiverBalanceBeforeSweepRaw: string;
   sweepTxHash: string;
   settleTxHash: string;
+  claimTxHashes: string[];
   debtorBondBeforeRaw: string;
   debtorBondAfterRaw: string;
   reusableBondIntact: boolean;
@@ -166,7 +169,7 @@ export function reconcileCreditorDeltas(
   return { rows, allMatched: rows.every((r) => r.matched) };
 }
 
-async function promptHumanConfirmation(promptText: string): Promise<void> {
+export async function promptHumanConfirmation(promptText: string): Promise<void> {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   try {
     const answer = (await rl.question(`\n${promptText}\nType YES to approve (anything else aborts): `)).trim();
@@ -478,7 +481,7 @@ export async function runLiveHspSettlementAndReconcile(
     args: [BigInt(cfg.epochId), debtorAccount.address],
     chain: null,
   });
-  await publicClient.waitForTransactionReceipt({ hash: sweepTxHash });
+  await requireSuccess(publicClient, sweepTxHash, "sweepDebtor");
 
   const settleTxHash = await executorClient.writeContract({
     address: cfg.clearinghouseAddress,
@@ -487,7 +490,28 @@ export async function runLiveHspSettlementAndReconcile(
     args: [BigInt(cfg.epochId)],
     chain: null,
   });
-  await publicClient.waitForTransactionReceipt({ hash: settleTxHash });
+  await requireSuccess(publicClient, settleTxHash, "settleEpoch");
+
+  // settleEpoch only allocates; collect each creditor's payout (permissionless, always paid to the creditor).
+  const claimTxHashes: `0x${string}`[] = [];
+  const legs = (await publicClient.readContract({
+    address: cfg.clearinghouseAddress,
+    abi: CLEARINGHOUSE_ABI,
+    functionName: "getEpochCreditors",
+    args: [BigInt(cfg.epochId)],
+  })) as ReadonlyArray<{ creditor: HexAddress; allocated: bigint; paidOut: bigint }>;
+  for (const leg of legs) {
+    if (leg.allocated <= leg.paidOut) continue;
+    const claimTx = await executorClient.writeContract({
+      address: cfg.clearinghouseAddress,
+      abi: CLEARINGHOUSE_ABI,
+      functionName: "claimFor",
+      args: [BigInt(cfg.epochId), leg.creditor],
+      chain: null,
+    });
+    await requireSuccess(publicClient, claimTx, `claimFor(${leg.creditor})`);
+    claimTxHashes.push(claimTx);
+  }
 
   const afterMap = new Map<string, bigint>();
   for (const c of expectedCreditors) {
@@ -531,6 +555,7 @@ export async function runLiveHspSettlementAndReconcile(
     receiverBalanceBeforeSweepRaw: receiverBalanceBeforeSweep.toString(),
     sweepTxHash,
     settleTxHash,
+    claimTxHashes,
     debtorBondBeforeRaw: debtorBondBefore.toString(),
     debtorBondAfterRaw: debtorBondAfter.toString(),
     reusableBondIntact: debtorBondAfter === debtorBondBefore,
@@ -542,4 +567,13 @@ export async function runLiveHspSettlementAndReconcile(
   await writeFile(resolve(EVIDENCE_DIR, "live-settlement-receipt.json"), JSON.stringify(evidence, null, 2) + "\n", "utf8");
   console.log("[8/8] Live HSP Settlement + Sweep + Creditor Reconciliation saved to evidence/live-settlement-receipt.json");
   return evidence;
+}
+
+async function requireSuccess(
+  publicClient: ReturnType<typeof createPublicClient>,
+  hash: `0x${string}`,
+  label: string,
+): Promise<void> {
+  const receipt = await publicClient.waitForTransactionReceipt({ hash });
+  if (receipt.status !== "success") throw new Error(`${label} transaction ${hash} reverted`);
 }

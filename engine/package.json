@@ -9,6 +9,7 @@
     "demo:compare": "node src/cli.ts compare-workloads",
     "demo:epoch": "node src/cli.ts demo-epoch",
     "live:desk": "node src/cli.ts live-desk",
+    "epoch:open": "node src/cli.ts open-epoch",
     "hsp:settle": "node src/cli.ts hsp-settle"
   },
   "dependencies": {

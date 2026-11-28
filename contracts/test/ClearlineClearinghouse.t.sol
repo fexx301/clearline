@@ -121,6 +121,7 @@ contract ClearlineClearinghouseTest is EpochApprovals {
             ch.sweepDebtor(epochId, deskBroker);
             assertTrue(receiver.code.length > 0, "receiver deployed on sweep");
             ch.settleEpoch(epochId);
+            _claimAll(ch, epochId);
 
             assertEq(token.balanceOf(auditScan) - balAuditBefore, 66_000, "AuditScan paid 100%");
             assertEq(token.balanceOf(depthSight) - balDepthBefore, 58_000, "DepthSight paid 100%");
@@ -165,6 +166,7 @@ contract ClearlineClearinghouseTest is EpochApprovals {
 
         ch.liquidateDefault(epochId, deskBroker);
         ch.settleEpoch(epochId);
+        _claimAll(ch, epochId);
 
         // Creditors paid 100% despite total default!
         assertEq(token.balanceOf(auditScan) - balAuditBefore, 66_000, "AuditScan paid 100% on default");
@@ -204,6 +206,7 @@ contract ClearlineClearinghouseTest is EpochApprovals {
         vm.warp(block.timestamp + 61);
         ch.liquidateDefault(ep1, deskBroker);
         ch.settleEpoch(ep1);
+        _claimAll(ch, ep1);
 
         // Default Fund dropped $0.1500 -> $0.0180; honest member auditScan's maxNetDebit auto-throttles to $0.0680
         assertEq(ch.totalDefaultFund(), 18_000, "DF dropped to 18_000");
@@ -229,6 +232,7 @@ contract ClearlineClearinghouseTest is EpochApprovals {
         token.transfer(r2, 68_000);
         ch.sweepDebtor(ep2, auditScan);
         ch.settleEpoch(ep2);
+        _claimAll(ch, ep2);
 
         // 4 remaining honest operators top up $0.0330 each (4 * 33_000 = 132_000 -> totalDefaultFund = 150_000)
         address[4] memory honest = [auditScan, depthSight, chainFeed, veriCheck];
@@ -266,6 +270,7 @@ contract ClearlineClearinghouseTest is EpochApprovals {
         ch.liquidateDefault(epochId, deskBroker);
         ch.liquidateDefault(epochId, auditScan);
         ch.settleEpoch(epochId);
+        _claimAll(ch, epochId);
 
         // Total recovered: 50k + 50k (Tier 1) + 150k (Tier 2) = 250k of 400k (62.5% pro-rata)
         assertEq(token.balanceOf(depthSight) - dBefore, 187_500, "DepthSight receives exact 62.5% pro-rata");
@@ -369,6 +374,7 @@ contract ClearlineClearinghouseTest is EpochApprovals {
         token.transfer(receiver, 132_000);
         ch.sweepDebtor(epId, deskBroker);
         ch.settleEpoch(epId);
+        _claimAll(ch, epId);
         assertEq(ch.openEpochCount(), 0, "openEpochCount back to 0");
 
         vm.startPrank(veriCheck);
@@ -404,6 +410,7 @@ contract ClearlineClearinghouseTest is EpochApprovals {
         vm.warp(block.timestamp + 61);
         ch.liquidateDefault(epochId, deskBroker);
         ch.settleEpoch(epochId);
+        _claimAll(ch, epochId);
 
         // Cover-1 guarantee: because DF (150k) >= 3 * BOND (150k), single-debtor default ALWAYS pays 100%!
         assertEq(token.balanceOf(auditScan) - credBefore, netDebit, "Cover-1 guarantees 100% payout");
@@ -491,6 +498,7 @@ contract ClearlineClearinghouseTest is EpochApprovals {
         vm.warp(block.timestamp + 61);
         fresh.liquidateDefault(epochId, deskBroker); // Tier 1: 50_000 bond, Tier 2: 20_000 from fund
         fresh.settleEpoch(epochId);
+        _claimAll(fresh, epochId);
 
         assertEq(fresh.totalDefaultFundShares(), 0, "defaulter forfeited the only shares");
         assertEq(fresh.totalDefaultFund(), 10_000, "10_000 left in the fund");
@@ -502,5 +510,89 @@ contract ClearlineClearinghouseTest is EpochApprovals {
         vm.stopPrank();
         assertEq(fresh.defaultFundBalanceOf(veriCheck), DF_SHARE, "new depositor owns only its own deposit");
         assertEq(fresh.totalDefaultFund(), 40_000, "reserve still counts as cover");
+    }
+
+    // -------------------------------------------------------------------------
+    // Pull payments, exact receipts, and late/duplicate HSP transfers
+    // -------------------------------------------------------------------------
+
+    function _openPaidAndSettled() internal returns (uint256 epochId) {
+        (ClearlineClearinghouse.LegInput[] memory debtors, ClearlineClearinghouse.LegInput[] memory creditors) =
+            _demoLegs();
+        epochId = _open(ch, coordinator, keccak256("paid"), bytes32(0), debtors, creditors, uint64(block.timestamp + 300), true);
+        address receiver = ch.predictDebtorReceiver(epochId, deskBroker);
+        vm.prank(deskBroker);
+        token.transfer(receiver, NET_DEBIT);
+        ch.sweepDebtor(epochId, deskBroker);
+        ch.settleEpoch(epochId);
+    }
+
+    /// @notice One creditor that cannot receive the token never blocks settlement or the other payouts,
+    ///         and can still collect to another address.
+    function test_claims_BlockedCreditorDoesNotBlockSettlement() public {
+        token.setBlocked(depthSight, true);
+        uint256 epochId = _openPaidAndSettled();
+
+        assertEq(ch.totalClaimable(), NET_DEBIT, "all four payouts allocated and reserved");
+        assertEq(ch.lockedEpochs(depthSight), 0, "creditor unlocked at settlement");
+
+        uint256 auditBefore = token.balanceOf(auditScan);
+        ch.claimFor(epochId, auditScan);
+        ch.claimFor(epochId, chainFeed);
+        ch.claimFor(epochId, veriCheck);
+        assertEq(token.balanceOf(auditScan) - auditBefore, 66_000, "AuditScan paid in full");
+
+        vm.expectRevert();
+        ch.claimFor(epochId, depthSight);
+        assertEq(ch.totalClaimable(), 58_000, "DepthSight's payout stays reserved");
+
+        address rescue = address(0xBEEF);
+        vm.prank(depthSight);
+        ch.claimTo(epochId, rescue);
+        assertEq(token.balanceOf(rescue), 58_000, "DepthSight collects to another address");
+        assertEq(ch.totalClaimable(), 0, "nothing left outstanding");
+
+        vm.expectRevert(abi.encodeWithSelector(ClearlineClearinghouse.NothingToClaim.selector, epochId, auditScan));
+        ch.claimFor(epochId, auditScan);
+        vm.expectRevert(abi.encodeWithSelector(ClearlineClearinghouse.CreditorNotFound.selector, epochId, deskBroker));
+        ch.claimFor(epochId, deskBroker);
+    }
+
+    /// @notice A duplicate HSP payment after the leg settled goes back to the debtor, never stuck or to anyone else.
+    function test_recoverExcess_DuplicatePaymentReturnedToDebtor() public {
+        (ClearlineClearinghouse.LegInput[] memory debtors, ClearlineClearinghouse.LegInput[] memory creditors) =
+            _demoLegs();
+        uint256 epochId = _open(ch, coordinator, keccak256("dup"), bytes32(0), debtors, creditors, uint64(block.timestamp + 300), true);
+        address receiver = ch.predictDebtorReceiver(epochId, deskBroker);
+
+        vm.expectRevert(abi.encodeWithSelector(ClearlineClearinghouse.DebtorLegNotSettled.selector, epochId, deskBroker));
+        ch.recoverExcess(epochId, deskBroker);
+
+        vm.startPrank(deskBroker);
+        token.transfer(receiver, NET_DEBIT);
+        vm.stopPrank();
+        ch.sweepDebtor(epochId, deskBroker);
+
+        vm.prank(deskBroker);
+        token.transfer(receiver, NET_DEBIT); // retry after a timeout pays again
+        uint256 before = token.balanceOf(deskBroker);
+        vm.prank(address(0xD00D)); // anyone can trigger it
+        assertEq(ch.recoverExcess(epochId, deskBroker), NET_DEBIT, "duplicate payment recovered");
+        assertEq(token.balanceOf(deskBroker) - before, NET_DEBIT, "returned to the debtor");
+        assertEq(token.balanceOf(receiver), 0, "receiver empty");
+    }
+
+    /// @notice Deposits credit only what actually arrived; a short (fee-on-transfer) transfer is refused.
+    function test_deposit_ExactReceiptRequired() public {
+        token.setTransferFee(1);
+        vm.prank(auditScan);
+        vm.expectRevert(abi.encodeWithSelector(ClearlineClearinghouse.UnexpectedTransferAmount.selector, 10_000, 9_999));
+        ch.depositInitialMargin(10_000);
+        vm.prank(auditScan);
+        vm.expectRevert(abi.encodeWithSelector(ClearlineClearinghouse.UnexpectedTransferAmount.selector, 10_000, 9_999));
+        ch.depositDefaultFund(10_000);
+
+        vm.expectRevert(abi.encodeWithSelector(ClearlineClearinghouse.TokenHasNoCode.selector, address(0x1234)));
+        new ClearlineClearinghouse(address(0x1234), factory, coordinator);
     }
 }

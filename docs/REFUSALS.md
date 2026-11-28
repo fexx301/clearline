@@ -33,6 +33,9 @@ Run all automated refusal tests locally with zero API keys:
 |---|---|---|
 | `ParticipantSignatureMissing` | The coordinator opening an epoch that any listed debtor or creditor did not sign (missing, altered amounts, or replayed approval) | `ClearlineClearinghouse.t.sol` (`test_approval_*`) |
 | `SignatureCountMismatch` | Opening an epoch with fewer or more approvals than listed participants | `ClearlineClearinghouse.t.sol` (`test_approval_MissingCreditorSignatureRefused`) |
+| `NothingToClaim` / `CreditorNotFound` | Collecting a payout twice, or for an address that is not a creditor of that epoch | `ClearlineClearinghouse.t.sol` (`test_claims_BlockedCreditorDoesNotBlockSettlement`) |
+| `DebtorLegNotSettled` | Recovering receiver funds before the debtor's leg is settled or liquidated | `ClearlineClearinghouse.t.sol` (`test_recoverExcess_DuplicatePaymentReturnedToDebtor`) |
+| `UnexpectedTransferAmount` / `TokenHasNoCode` | Crediting a deposit for more than actually arrived, or deploying against an address with no token code | `ClearlineClearinghouse.t.sol` (`test_deposit_ExactReceiptRequired`) |
 | `MarginCapExceeded` | Opening an epoch where `activeNetDebit[debtor] + netDebit > initialMargin[debtor] * 4` (enforced across overlapping epochs) | `ClearlineClearinghouse.t.sol` + `invariant_activeNetDebitWithinMarginCap` |
 | `Cover1CapExceeded` | Opening a post-default epoch whose uncovered exposure exceeds remaining `totalDefaultFund` | `ClearlineClearinghouse.t.sol` (`test_PostDefault_Cover1AutoThrottle`) + `invariant_maxNetDebitRespectsCover1Throttle` |
 | `CounterpartyNotAllowed` | Clearing between a debtor and a creditor absent from `counterpartyAllowed[debtor][creditor]` | `ClearlineClearinghouse.t.sol` |

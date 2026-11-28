@@ -59,6 +59,9 @@ contract ClearlineClearinghouse {
     struct CreditorLeg {
         address creditor;
         uint256 amount;
+        /// @notice Set by settleEpoch: what this creditor may collect (less than `amount` only under Tier 3).
+        uint256 allocated;
+        /// @notice What has actually been transferred out by claimFor / claimTo.
         uint256 paidOut;
     }
 
@@ -104,6 +107,8 @@ contract ClearlineClearinghouse {
     /// @notice Part of `totalDefaultFund` no member owns (a sole shareholder defaulted and forfeited its shares).
     ///         It still covers future defaults, but no one can withdraw it and new depositors don't buy into it.
     uint256 public reserveDefaultFund;
+    /// @notice Allocated but not yet collected creditor payouts, kept apart from margin and the safety fund.
+    uint256 public totalClaimable;
     uint256 public totalDefaultFundShares;
     uint256 public defaultFundEpoch = 1;
 
@@ -117,6 +122,7 @@ contract ClearlineClearinghouse {
     mapping(uint256 => DebtorLeg[]) internal _epochDebtors;
     mapping(uint256 => CreditorLeg[]) internal _epochCreditors;
     mapping(uint256 => mapping(address => uint256)) internal _debtorIndexPlusOne;
+    mapping(uint256 => mapping(address => uint256)) internal _creditorIndexPlusOne;
 
     // Simple reentrancy guard
     uint256 private _locked = 1;
@@ -156,12 +162,14 @@ contract ClearlineClearinghouse {
         uint256 tier3UncoveredShortfall,
         uint256 newDefaultCount
     );
-    event CreditorPaid(uint256 indexed epochId, address indexed creditor, uint256 owedAmount, uint256 paidAmount);
+    event CreditorAllocated(uint256 indexed epochId, address indexed creditor, uint256 owedAmount, uint256 allocated);
+    event CreditorClaimed(uint256 indexed epochId, address indexed creditor, address indexed recipient, uint256 amount);
+    event ExcessRecovered(uint256 indexed epochId, address indexed debtor, uint256 amount);
     event EpochSettled(
         uint256 indexed epochId,
         bytes32 indexed epochRoot,
         uint256 totalNetVolume,
-        uint256 totalPaidOut,
+        uint256 totalAllocated,
         uint256 uncoveredShortfall
     );
 
@@ -193,6 +201,11 @@ contract ClearlineClearinghouse {
     error EpochAlreadySettled(uint256 epochId);
     error SignatureCountMismatch(uint256 expected, uint256 provided);
     error ParticipantSignatureMissing(address account);
+    error NothingToClaim(uint256 epochId, address creditor);
+    error CreditorNotFound(uint256 epochId, address creditor);
+    error DebtorLegNotSettled(uint256 epochId, address debtor);
+    error UnexpectedTransferAmount(uint256 expected, uint256 received);
+    error TokenHasNoCode(address token);
 
     // -------------------------------------------------------------------------
     // Modifiers
@@ -218,6 +231,8 @@ contract ClearlineClearinghouse {
         if (_token == address(0) || address(_factory) == address(0) || _coordinator == address(0)) {
             revert ZeroAddress();
         }
+        // A token address without code would make every transfer silently "succeed".
+        if (_token.code.length == 0) revert TokenHasNoCode(_token);
         token = _token;
         factory = _factory;
         coordinator = _coordinator;
@@ -232,7 +247,7 @@ contract ClearlineClearinghouse {
         if (amount == 0) revert ZeroAmount();
         if (frozen[msg.sender]) revert MemberIsFrozen(msg.sender);
 
-        token.safeTransferFrom(msg.sender, address(this), amount);
+        _pullExact(amount);
         initialMargin[msg.sender] += amount;
         totalInitialMargin += amount;
 
@@ -257,7 +272,7 @@ contract ClearlineClearinghouse {
         if (amount == 0) revert ZeroAmount();
         if (frozen[msg.sender]) revert MemberIsFrozen(msg.sender);
 
-        token.safeTransferFrom(msg.sender, address(this), amount);
+        _pullExact(amount);
 
         uint256 shares;
         uint256 owned = totalDefaultFund - reserveDefaultFund;
@@ -535,7 +550,8 @@ contract ClearlineClearinghouse {
 
             totalCredits += amt;
             lockedEpochs[c] += 1;
-            _epochCreditors[epochId].push(CreditorLeg({creditor: c, amount: amt, paidOut: 0}));
+            _epochCreditors[epochId].push(CreditorLeg({creditor: c, amount: amt, allocated: 0, paidOut: 0}));
+            _creditorIndexPlusOne[epochId][c] = j + 1;
         }
     }
 
@@ -722,41 +738,78 @@ contract ClearlineClearinghouse {
             lockedEpochs[debtors[i].debtor] -= 1;
         }
 
-        // Pay all creditors atomically and unlock them.
+        // Allocate every creditor's payout and unlock them. No token transfers here, so one creditor whose
+        // transfer would fail can never block settlement; each collects via claimFor / claimTo.
         CreditorLeg[] storage creditors = _epochCreditors[epochId];
-        uint256 totalPaidOut;
+        uint256 totalAllocated;
         bool fullPayout = (ep.uncoveredShortfall == 0);
 
         for (uint256 j = 0; j < creditors.length; ++j) {
             CreditorLeg storage cLeg = creditors[j];
             lockedEpochs[cLeg.creditor] -= 1;
 
-            uint256 payout = fullPayout ? cLeg.amount : (cLeg.amount * ep.fundedAmount) / ep.totalNetVolume;
-            cLeg.paidOut = payout;
-            totalPaidOut += payout;
+            uint256 allocated = fullPayout ? cLeg.amount : (cLeg.amount * ep.fundedAmount) / ep.totalNetVolume;
+            cLeg.allocated = allocated;
+            totalAllocated += allocated;
+            emit CreditorAllocated(epochId, cLeg.creditor, cLeg.amount, allocated);
+        }
+        totalClaimable += totalAllocated;
 
-            if (payout > 0) {
-                token.safeTransfer(cLeg.creditor, payout);
-            }
-            emit CreditorPaid(epochId, cLeg.creditor, cLeg.amount, payout);
+        // Tier 3 pro-rata rounding dust never goes to a creditor above its claim: it joins the safety fund,
+        // as unowned reserve if no shares remain.
+        if (ep.fundedAmount > totalAllocated) {
+            uint256 dust = ep.fundedAmount - totalAllocated;
+            totalDefaultFund += dust;
+            if (totalDefaultFundShares == 0) reserveDefaultFund += dust;
         }
 
-        // Route any sub-wei pro-rata rounding dust cleanly:
-        // if active Default Fund shares exist, accrue dust to the fund; if the fund was wiped out
-        // (totalDefaultFundShares == 0), credit the 1-3 wei dust to the last creditor so zero tokens strand.
-        if (ep.fundedAmount > totalPaidOut) {
-            uint256 dust = ep.fundedAmount - totalPaidOut;
-            if (totalDefaultFundShares > 0) {
-                totalDefaultFund += dust;
-            } else {
-                CreditorLeg storage lastCred = creditors[creditors.length - 1];
-                lastCred.paidOut += dust;
-                totalPaidOut += dust;
-                token.safeTransfer(lastCred.creditor, dust);
-            }
-        }
+        emit EpochSettled(epochId, ep.epochRoot, ep.totalNetVolume, totalAllocated, ep.uncoveredShortfall);
+    }
 
-        emit EpochSettled(epochId, ep.epochRoot, ep.totalNetVolume, totalPaidOut, ep.uncoveredShortfall);
+    /// @notice Permissionless: pays `creditor` its outstanding allocation for `epochId`. Funds only ever go to the
+    ///         recorded creditor, so anyone (e.g. the settlement runner) can pay the gas.
+    function claimFor(uint256 epochId, address creditor) external nonReentrant returns (uint256 amount) {
+        amount = _claim(epochId, creditor, creditor);
+    }
+
+    /// @notice The creditor collects to another address (e.g. if its own address cannot receive the token).
+    function claimTo(uint256 epochId, address recipient) external nonReentrant returns (uint256 amount) {
+        if (recipient == address(0)) revert ZeroAddress();
+        amount = _claim(epochId, msg.sender, recipient);
+    }
+
+    function _claim(uint256 epochId, address creditor, address recipient) internal returns (uint256 amount) {
+        uint256 idxPlusOne = _creditorIndexPlusOne[epochId][creditor];
+        if (idxPlusOne == 0) revert CreditorNotFound(epochId, creditor);
+        CreditorLeg storage cLeg = _epochCreditors[epochId][idxPlusOne - 1];
+        amount = cLeg.allocated - cLeg.paidOut;
+        if (amount == 0) revert NothingToClaim(epochId, creditor);
+
+        cLeg.paidOut = cLeg.allocated;
+        totalClaimable -= amount;
+        token.safeTransfer(recipient, amount);
+        emit CreditorClaimed(epochId, creditor, recipient, amount);
+    }
+
+    /// @notice Permissionless: returns tokens sent to a debtor's receiver after its leg was settled or liquidated
+    ///         (a duplicate or late HSP payment) to that debtor. Funds only ever go to the recorded debtor.
+    function recoverExcess(uint256 epochId, address debtor) external nonReentrant returns (uint256 recovered) {
+        uint256 idxPlusOne = _debtorIndexPlusOne[epochId][debtor];
+        if (idxPlusOne == 0) revert DebtorNotFound(epochId, debtor);
+        if (!_epochDebtors[epochId][idxPlusOne - 1].settled) revert DebtorLegNotSettled(epochId, debtor);
+
+        recovered = factory.sweep(epochId, debtor, token);
+        if (recovered == 0) revert ZeroAmount();
+        token.safeTransfer(debtor, recovered);
+        emit ExcessRecovered(epochId, debtor, recovered);
+    }
+
+    /// @dev Pulls exactly `amount` from msg.sender; refuses fee-on-transfer or otherwise short transfers.
+    function _pullExact(uint256 amount) internal {
+        uint256 before = IERC20Minimal(token).balanceOf(address(this));
+        token.safeTransferFrom(msg.sender, address(this), amount);
+        uint256 received = IERC20Minimal(token).balanceOf(address(this)) - before;
+        if (received != amount) revert UnexpectedTransferAmount(amount, received);
     }
 
     // -------------------------------------------------------------------------

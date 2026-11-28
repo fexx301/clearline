@@ -24,8 +24,14 @@ Clearline is built to make its guarantees—and the exact edges of those guarant
    - The contract does not derive the legs from tickets on-chain. Each participant's software recomputes its net position from the signed tickets before approving.
    - Availability trade-off: one participant refusing to sign blocks that epoch from opening on-chain, so a debtor can stall instead of paying. Resolving refusals on-chain (a challenge window or on-chain ticket proofs) is out of scope for this build.
    - If the coordinator goes offline permanently, open epochs still resolve permissionlessly via `sweepDebtor()`, `liquidateDefault()`, and `settleEpoch()`, and members can withdraw deposits once `openEpochCount == 0`. Permissionless decentralized epoch opening is out of scope for this hackathon build.
+   - Safety-fund withdrawals wait until no epoch is open (`openEpochCount == 0`), so overlapping epochs delay them. The wait is bounded: once an epoch passes its `settlementDeadline`, anyone can liquidate the unpaid debtor and settle it, so no epoch can stay open past its deadline unless nobody calls those functions.
 
-5. **Scale projections vs. real micro-scale receipts:**
+5. **Creditor payouts and stray payments:**
+   - `settleEpoch()` allocates each creditor's payout and releases the epoch locks without transferring tokens; each payout is collected with permissionless `claimFor()` (the settlement runner calls it for all creditors) or the creditor's own `claimTo()` to another address. One creditor that cannot receive the token never blocks settlement or the others. Allocated payouts are reserved apart from deposits and the safety fund (`totalClaimable`).
+   - A duplicate or late HSP payment to a receiver whose leg is already settled or liquidated is returned to that debtor with permissionless `recoverExcess()`.
+   - Deposits credit exactly what arrived; fee-on-transfer tokens are refused.
+
+6. **Scale projections vs. real micro-scale receipts:**
    - The console's `×10,000` and `×1,000,000` toggle is a **linear arithmetic projection** illustrating how multilateral netting percentages and the `2 approvals per net debtor` property hold at institutional scale. Real settlement quotes (`#hsp-checkout`) and on-chain receipts always stay at exact micro-scale raw units (`182000` = `$0.1820`), never rounded or scaled.
 
 ---

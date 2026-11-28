@@ -3,6 +3,8 @@ import { computeMultilateralNetting } from "./netting.ts";
 import { fetchLiveHashKeySnapshot } from "./hskReader.ts";
 import { HSP_QA_MCP_URL, HSP_TEAM_NAME, HspMcpClient } from "./hspClient.ts";
 import { runLiveFiveWalletAudit } from "./liveDesk.ts";
+import { operatorAddressesFromKeys, operatorKeysFromEnv, setupMembersAndOpenEpoch } from "./openEpochRunner.ts";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { runLiveHspSettlementAndReconcile } from "./settleRunner.ts";
 import type { HexAddress } from "./types.ts";
 
@@ -122,17 +124,50 @@ async function runLiveDeskCli() {
   }
 }
 
+async function runOpenEpochCli() {
+  const rpcUrl = process.env.SETTLEMENT_RPC_URL;
+  const clearinghouse = process.env.CLEARINGHOUSE_ADDRESS as HexAddress | undefined;
+  const coordinatorKey = process.env.COORDINATOR_PRIVATE_KEY as `0x${string}` | undefined;
+  const operatorKeys = operatorKeysFromEnv();
+  if (!rpcUrl || !clearinghouse || !coordinatorKey || !operatorKeys) {
+    throw new Error(
+      "Missing env vars for epoch:open: set SETTLEMENT_RPC_URL, CLEARINGHOUSE_ADDRESS, COORDINATOR_PRIVATE_KEY and OPERATOR_KEY_DESK/AUDIT/DEPTH/FEED/VERI (optional EPOCH_DEADLINE_SECONDS, default 21600).",
+    );
+  }
+  const result = await setupMembersAndOpenEpoch({
+    rpcUrl,
+    clearinghouse,
+    coordinatorKey,
+    operatorKeys,
+    deadlineSeconds: Number(process.env.EPOCH_DEADLINE_SECONDS ?? "21600"),
+    assumeYes: process.env.ASSUME_YES === "1",
+  });
+  // Public record only (addresses, amounts, tx hashes); never keys.
+  const dir = new URL("../../evidence/epochs/", import.meta.url);
+  mkdirSync(dir, { recursive: true });
+  const file = new URL(`chain${result.chainId}-epoch${result.epochId}.json`, dir);
+  writeFileSync(file, JSON.stringify(result, null, 2) + "\n");
+  console.log(JSON.stringify(result, null, 2));
+  console.log(`Saved ${file.pathname}`);
+  for (const d of result.debtors) {
+    console.log(`Next: HSP payment of ${d.amountRaw} raw to pay_to ${d.payTo}, then EPOCH_ID=${result.epochId} npm run hsp:settle`);
+  }
+}
+
 async function runHspSettleCli() {
   const rpcUrl = process.env.SETTLEMENT_RPC_URL;
   const clearinghouseAddress = process.env.CLEARINGHOUSE_ADDRESS as HexAddress | undefined;
-  const debtorPrivateKey = process.env.DEBTOR_PRIVATE_KEY as `0x${string}` | undefined;
+  // With the five operator keys set, settle against the same real wallets `epoch:open` used on-chain.
+  const operatorKeys = operatorKeysFromEnv();
+  const operatorAddresses = operatorKeys ? operatorAddressesFromKeys(operatorKeys) : undefined;
+  const debtorPrivateKey = (process.env.DEBTOR_PRIVATE_KEY ?? operatorKeys?.desk) as `0x${string}` | undefined;
   if (!rpcUrl || !clearinghouseAddress || !debtorPrivateKey) {
     throw new Error(
       "Missing env vars for live HSP settlement: set SETTLEMENT_RPC_URL, CLEARINGHOUSE_ADDRESS, DEBTOR_PRIVATE_KEY (and optional HSP_NETWORK, HSP_CHAIN_ID, HSP_COIN, HSP_PROTOCOL, EPOCH_ID, USD_VALUE).",
     );
   }
   const epochId = Number(process.env.EPOCH_ID ?? "1");
-  const epoch = buildCyclicAuditEpoch(epochId);
+  const epoch = buildCyclicAuditEpoch(epochId, Math.floor(Date.now() / 1000), operatorAddresses);
   const evidence = await runLiveHspSettlementAndReconcile({
     mcpUrl: process.env.HSP_MCP_URL ?? HSP_QA_MCP_URL,
     rpcUrl,
@@ -143,6 +178,7 @@ async function runHspSettleCli() {
     clearinghouseAddress,
     epochId,
     debtorPrivateKey,
+    operatorAddresses,
     executorPrivateKey: process.env.EXECUTOR_PRIVATE_KEY as `0x${string}` | undefined,
     usdValue: process.env.USD_VALUE ?? "0.182",
     expectedCreditors: epoch.netting.creditors,
@@ -158,6 +194,8 @@ if (cmd === "compare-workloads") {
   await runHspProbe();
 } else if (cmd === "live-desk") {
   await runLiveDeskCli();
+} else if (cmd === "open-epoch") {
+  await runOpenEpochCli();
 } else if (cmd === "hsp-settle") {
   await runHspSettleCli();
 } else {

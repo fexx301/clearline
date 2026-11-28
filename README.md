@@ -87,7 +87,7 @@ clearline/
 ├── contracts/
 │   ├── src/ClearlineClearinghouse.sol    # Reusable 25% deposits, allowlist, Cover-1 auto-throttle, mid-epoch fund lock, 3-tier waterfall
 │   ├── src/ClearlineReceiverFactory.sol  # Deterministic CREATE2 per-(epochId, debtor) HSP pay_to receiver
-│   ├── test/ClearlineClearinghouse.t.sol # 14 unit + 256-run fuzz tests (incl. participant approvals, post-default auto-throttle & mid-epoch fund lock)
+│   ├── test/ClearlineClearinghouse.t.sol # 17 unit + 256-run fuzz tests (incl. participant approvals, creditor claims, post-default auto-throttle & mid-epoch fund lock)
 │   ├── test/ClearlineInvariant.t.sol     # 6 stateful solvency invariants (24,576 randomized calls)
 │   ├── test/ClearlineMainnetFork.t.sol   # 2 live HashKey Chain Mainnet (177) fork tests on real USDT & USDC.e
 │   └── script/DeployClearline.s.sol      # Guarded deployment script
@@ -103,7 +103,7 @@ clearline/
 │       ├── liveDesk.ts                   # Live 5-wallet audit runner against real Chain 177 RPC/Blockscout/HSKSwap
 │       ├── settleRunner.ts               # Live HSP 8-tool payment + viem EIP-712 normalizer + 30043 re-quote + CREATE2 sweep
 │       ├── desk.ts                       # 5-wallet cyclic due-diligence epoch generator (exact 1:1 raw units)
-│       ├── cli.ts                        # `demo:epoch`, `live:desk`, `probe:hsp`, and `hsp:settle` CLI entrypoints
+│       ├── cli.ts                        # `demo:epoch`, `live:desk`, `probe:hsp`, `epoch:open`, and `hsp:settle` CLI entrypoints
 │       └── __tests__/                    # 15 tests: clearline.test.ts (13 protocol) + docCounts.test.ts (2 doc/refusal guards)
 ├── web/                                  # Zero-wallet HTTPS Judge Console (index.html, styles.css, app.js, server.ts, assets/)
 ├── scripts/                              # review.sh (one-command judge check) & check_parity.mjs (browser-vs-engine parity)
@@ -122,7 +122,7 @@ No wallet can be charged or credited without its own signature: `openEpoch()` re
 |---|---|---|
 | **Track 2 HSP Fit** | Full 8-tool HSP Agentic Payment flow (`get_chain_config` → `create_order` → `prepare_payment` → 2 human confirmations → `estimate_fee` → `finalize_payment` → `submit_payment` → `query_payment`); HSP is structurally required because deposits are 25%, not 100%; supports both Permit2 (Chain `177` USDT) and EIP-3009 (USDC.e); strictly separates `payment-safe` from `payment-finalized`. | [`engine/src/hspClient.ts`](engine/src/hspClient.ts) · [`engine/src/settleRunner.ts`](engine/src/settleRunner.ts) · [`engine/src/firewall.ts`](engine/src/firewall.ts) |
 | **Innovation** | Collateral-backed multilateral clearinghouse with Cover-1 3-tier default waterfall, pre-settlement SLA exclusion (`2` of `24` jobs struck before settlement), counterfactual CREATE2 deposit attribution, and post-default on-chain auto-throttling (`Cover1CapExceeded`). | [`contracts/src/ClearlineClearinghouse.sol`](contracts/src/ClearlineClearinghouse.sol) · [`contracts/src/ClearlineReceiverFactory.sol`](contracts/src/ClearlineReceiverFactory.sol) |
-| **Technical Maturity** | **22/22** Foundry tests (**24,576** randomized stateful invariant calls + live Mainnet `177` fork on real USDT & USDC.e), **14/14** engine & doc-drift tests, browser-vs-engine parity check, 1,000-shuffle order-independence proof, anti-forgery & anti-omission receipts, and automated CI. | [`scripts/review.sh`](scripts/review.sh) · [`contracts/test/ClearlineInvariant.t.sol`](contracts/test/ClearlineInvariant.t.sol) · [`docs/REFUSALS.md`](docs/REFUSALS.md) |
+| **Technical Maturity** | **25/25** Foundry tests (**24,576** randomized stateful invariant calls + live Mainnet `177` fork on real USDT & USDC.e), **14/14** engine & doc-drift tests, browser-vs-engine parity check, 1,000-shuffle order-independence proof, anti-forgery & anti-omission receipts, and automated CI. | [`scripts/review.sh`](scripts/review.sh) · [`contracts/test/ClearlineInvariant.t.sol`](contracts/test/ClearlineInvariant.t.sol) · [`docs/REFUSALS.md`](docs/REFUSALS.md) |
 | **Completeness & UX** | Zero-wallet live HTTPS Judge Console (`https://useclearline.duckdns.org`) with animated Gross → Tab → Net collapse, interactive **Join as 6th operator** (native browser ECDSA P-256 key), linear scale control (`$0.18` / `×10k` / `×1M`), expandable AI agent reports (`T01`–`T24`), Tab vs. Clearline default toggle, and live Chain `177` telemetry. | [Live HTTPS Console](https://useclearline.duckdns.org) · [`web/index.html`](web/index.html) · [`web/app.js`](web/app.js) |
 | **Authenticity** | Explicit disclosure of simulated 5-wallet mesh vs. real live Chain `177` data, exact 1:1 matching raw units (`182000` = `$0.1820`), honest `QA simulation · awaiting IP allowlist` badge until live HSP QA txs execute, and complete trust-boundary write-up in [`docs/LIMITS.md`](docs/LIMITS.md). | [`docs/LIMITS.md`](docs/LIMITS.md) · [`evidence/2026-11-28-live-desk/README.md`](evidence/2026-11-28-live-desk/README.md) |
 
@@ -148,8 +148,8 @@ No wallet can be charged or credited without its own signature: `openEpoch()` re
 | 22 verified cyclic calls collapse `44 → 2` clicks and cut volume `70.7%` (`$0.6220 → $0.1820`), order-independently across 1,000 shuffles | `cd engine && npm run demo:epoch` | `44 -> 2` clicks, `182000` net, `epochRoot = 0xb1ede1cc...` |
 | Signed ticket admission rejects an altered operator bill | `cd engine && npm test` | `✔ Per-operator ticket signature proves clearinghouse cannot forge or inflate any operator's bill` (`FORGED_TICKET_SIGNATURE`) |
 | Browser Judge Console numbers & roots match the engine bit-for-bit | `node scripts/check_parity.mjs` | `All browser-vs-engine parity checks passed.` |
-| Docs never drift from real test counts or refusal codes | `cd engine && node --test src/__tests__/docCounts.test.ts` | `2/2` pass (all 14 `RefusalCode`s + 14 Solidity errors covered in `docs/REFUSALS.md`) |
-| Cover-1 default pays all 4 creditors `100%`, drops fund `$0.150 → $0.018`, keeps honest bonds untouched, and auto-throttles Round 2 | `forge test --root contracts --no-match-contract ClearlineMainnetForkTest -vv` | `20/20` pass (`14` unit/fuzz + `6` invariants × `4,096` = `24,576` calls) |
+| Docs never drift from real test counts or refusal codes | `cd engine && node --test src/__tests__/docCounts.test.ts` | `2/2` pass (all 14 `RefusalCode`s + 19 Solidity errors covered in `docs/REFUSALS.md`) |
+| Cover-1 default pays all 4 creditors `100%`, drops fund `$0.150 → $0.018`, keeps honest bonds untouched, and auto-throttles Round 2 | `forge test --root contracts --no-match-contract ClearlineMainnetForkTest -vv` | `23/23` pass (`17` unit/fuzz + `6` invariants × `4,096` = `24,576` calls) |
 | HashKey Chain Mainnet (`177`) fork exercises USDT clearing and Cover-1 default, and checks USDC.e proxy code and decimals | `forge test --root contracts --match-contract ClearlineMainnetForkTest --fork-url https://mainnet.hsk.xyz -vv` | `2/2` pass against real `0xf1b5...9029` & `0x054e...8D0a` |
 | 5 simulated vendor wallets read real live Chain `177` RPC, Blockscout ABI, and HSKSwap reserves | `cd engine && npm run live:desk` | Live block head, 21-fn Blockscout USDT ABI, `5/5` anti-omission checks passed |
 
@@ -192,7 +192,7 @@ For full reviewer guidance (including which live-key scripts not to run during r
 
 | Check | Status | Details |
 |---|---|---|
-| Foundry Unit + Fuzz Tests | **PASS (14/14)** | `ClearlineClearinghouseTest` incl. participant approvals (missing signature, altered amounts, replay), sole-shareholder reserve, 256-run Cover-1 fuzz, post-default Cover-1 auto-throttle, mid-epoch Default Fund lock, and `freezeSelf` exit |
+| Foundry Unit + Fuzz Tests | **PASS (17/17)** | `ClearlineClearinghouseTest` incl. participant approvals (missing signature, altered amounts, replay), creditor claims with a blocked creditor, duplicate-payment recovery, exact-receipt deposits, sole-shareholder reserve, 256-run Cover-1 fuzz, post-default Cover-1 auto-throttle, mid-epoch Default Fund lock, and `freezeSelf` exit |
 | Foundry Stateful Invariants | **PASS (6/6)** | **24,576 calls** (`solvency`, `initialMarginConservation`, `honestMemberBondUntouched`, `activeNetDebitWithinMarginCap`, `maxNetDebitRespectsCover1Throttle`, `defaultFundAccountingAndEpochCount`) |
 | Live HashKey Mainnet (`177`) Fork Test | **PASS (2/2)** | Real mainnet USDT (`0xf1b50ed67a9e2cc94ad3c477779e2d4cbfff9029`) clearing and default waterfall, plus USDC.e (`0x054ed45810DbBAb8B27668922D110669c9D88D0a`) proxy code and six-decimal metadata |
 | Clearing Engine & Doc Guards | **PASS (15/15)** | 13 protocol tests (epoch approval digest matching the contract, Canonical JSON, Merkle proofs, 1,000-shuffle order independence, ECDSA ticket signing & `FORGED_TICKET_SIGNATURE` at signed admission, `CONCURRENT_CAPACITY_CONFLICT`, `COVER1_POOL_UNDERFUNDED`, `TICKET_OMITTED_FROM_EPOCH`, EIP-3009 & Permit2 firewall, viem EIP-712 normalizer, invalid-ticket guards, §8 report, creditor reconciliation) + 2 automated doc-count & refusal-coverage guards |

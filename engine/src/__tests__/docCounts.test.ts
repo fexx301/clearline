@@ -32,7 +32,7 @@ test("doc counts across README, AGENTS, and web/index.html match actual tests an
 
   assert.equal(protocolEngineTests, 13, "Expected 13 protocol tests in clearline.test.ts");
   assert.equal(totalEngineTests, 15, "Expected 15 total engine tests (13 protocol + 2 doc guards)");
-  assert.equal(foundryUnitFuzzTests, 14, "Expected 14 unit/fuzz tests in ClearlineClearinghouse.t.sol");
+  assert.equal(foundryUnitFuzzTests, 17, "Expected 17 unit/fuzz tests in ClearlineClearinghouse.t.sol");
   assert.equal(foundryInvariants, 6, "Expected 6 invariants in ClearlineInvariant.t.sol");
   assert.equal(foundryForkTests, 2, "Expected 2 fork tests in ClearlineMainnetFork.t.sol");
 
@@ -99,6 +99,11 @@ test("every RefusalCode in types.ts and core Solidity custom error is documented
     "EpochAlreadySettled",
     "ParticipantSignatureMissing",
     "SignatureCountMismatch",
+    "NothingToClaim",
+    "CreditorNotFound",
+    "DebtorLegNotSettled",
+    "UnexpectedTransferAmount",
+    "TokenHasNoCode",
   ];
   const missingErrors = coreSolidityErrors.filter((err) => !refusalsDoc.includes(err));
   assert.deepEqual(missingErrors, [], `Solidity errors missing from docs/REFUSALS.md: ${missingErrors.join(", ")}`);

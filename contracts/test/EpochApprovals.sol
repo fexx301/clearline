@@ -67,4 +67,12 @@ abstract contract EpochApprovals is TestBase {
         vm.expectRevert(revertData);
         ch.openEpoch(epochRoot, excludedRoot, debtors, creditors, deadline, enforceAllowlist, sigs);
     }
+
+    /// @dev What the settlement runner does after settleEpoch: collect every creditor's allocation.
+    function _claimAll(ClearlineClearinghouse ch, uint256 epochId) internal {
+        ClearlineClearinghouse.CreditorLeg[] memory legs = ch.getEpochCreditors(epochId);
+        for (uint256 j = 0; j < legs.length; ++j) {
+            if (legs[j].allocated > legs[j].paidOut) ch.claimFor(epochId, legs[j].creditor);
+        }
+    }
 }

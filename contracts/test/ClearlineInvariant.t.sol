@@ -111,6 +111,7 @@ contract ClearlineHandler is EpochApprovals {
         token.mint(receiver, owed);
         ch.sweepDebtor(epochId, debtor);
         ch.settleEpoch(epochId);
+        settledEpochIds.push(epochId);
         _removeOpenEpoch(idx);
     }
 
@@ -135,7 +136,20 @@ contract ClearlineHandler is EpochApprovals {
         hasEverDefaulted[debtor] = true;
         ch.liquidateDefault(epochId, debtor);
         ch.settleEpoch(epochId);
+        settledEpochIds.push(epochId);
         _removeOpenEpoch(idx);
+    }
+
+    uint256[] public settledEpochIds;
+
+    /// @notice Collects a random settled epoch's outstanding creditor claims (claims may stay outstanding meanwhile).
+    function claimSettled(uint256 epochSeed) external {
+        if (settledEpochIds.length == 0) return;
+        uint256 epochId = settledEpochIds[epochSeed % settledEpochIds.length];
+        ClearlineClearinghouse.CreditorLeg[] memory legs = ch.getEpochCreditors(epochId);
+        for (uint256 j = 0; j < legs.length; ++j) {
+            if (legs[j].allocated > legs[j].paidOut) ch.claimFor(epochId, legs[j].creditor);
+        }
     }
 
     function epochCount() public view returns (uint256) {
@@ -189,7 +203,7 @@ contract ClearlineInvariantTest is EpochApprovals {
         targetContract(address(handler));
     }
 
-    /// @notice Solvency: Clearinghouse ERC-20 balance always covers totalInitialMargin + totalDefaultFund + open funded epochs.
+    /// @notice Solvency: Clearinghouse ERC-20 balance always covers totalInitialMargin + totalDefaultFund + open funded epochs + outstanding creditor claims.
     function invariant_solvency() public view {
         uint256 openFunded;
         uint256 n = handler.openEpochCount();
@@ -200,7 +214,7 @@ contract ClearlineInvariantTest is EpochApprovals {
         }
         assertGe(
             token.balanceOf(address(ch)),
-            ch.totalInitialMargin() + ch.totalDefaultFund() + openFunded,
+            ch.totalInitialMargin() + ch.totalDefaultFund() + openFunded + ch.totalClaimable(),
             "SOLVENCY_VIOLATED"
         );
     }
