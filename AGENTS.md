@@ -25,7 +25,7 @@ cd web && npm run serve
 ```
 
 Or open the live HTTPS instance directly (no wallet extension required):
-- **`https://35-172-8-17.sslip.io`**
+- **`https://useclearline.duckdns.org`**
 
 ## Where Each Claim Is Evidenced
 
