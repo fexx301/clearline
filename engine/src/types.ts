@@ -92,6 +92,7 @@ export interface AdmissionReceipt {
 
 export type RefusalCode =
   | "INVALID_TICKET"
+  | "FORGED_TICKET_SIGNATURE"
   | "MARGIN_CAP_EXCEEDED"
   | "COVER1_POOL_UNDERFUNDED"
   | "CONCURRENT_CAPACITY_CONFLICT"

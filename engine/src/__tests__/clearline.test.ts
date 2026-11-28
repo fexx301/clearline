@@ -13,6 +13,7 @@ import { verifyBeforeHspSigning, verifyEpochCompleteness } from "../firewall.ts"
 import { buildMockPreparePaymentReply, formatHspQaReport } from "../hspClient.ts";
 import { computeMultilateralNetting } from "../netting.ts";
 import { reconcileCreditorDeltas, signHspEip712Payload } from "../settleRunner.ts";
+import { signObligationTicket, verifyObligationTicketSignature } from "../ticketAuth.ts";
 import type { HexAddress, ObligationTicket } from "../types.ts";
 
 test("canonicalJSON matches HSP Appendix sorting rules", () => {
@@ -436,4 +437,42 @@ test("Admission gate rejects zero/negative amounts, self-payments, and duplicate
   const dupRes = admitObligationTicket(valid, byAddr, [valid]);
   assert.equal(dupRes.ok, false);
   if (!dupRes.ok) assert.equal(dupRes.code, "INVALID_TICKET");
+});
+
+test("Per-operator ticket signature proves clearinghouse cannot forge or inflate any operator's bill", async () => {
+  const operatorKey = privateKeyToAccount("0x00000000000000000000000000000000000000000000000000000000000b0b01");
+  const clearinghouseKey = privateKeyToAccount("0x00000000000000000000000000000000000000000000000000000000000c00d1");
+  const payee = "0x2000000000000000000000000000000000000002" as HexAddress;
+
+  const ticket: ObligationTicket = {
+    id: "OP6-T1",
+    epochId: 1,
+    payer: operatorKey.address,
+    payee,
+    amountRaw: 25_000n,
+    nonce: 1,
+    slaHash: ("0x" + "55".repeat(32)) as `0x${string}`,
+    taskSummary: "Independent operator audit query",
+    expiryUnix: 1_900_000_000,
+    status: "FINALIZED",
+  };
+
+  // Authentic operator signature verifies cleanly
+  const authentic = await signObligationTicket(operatorKey, ticket);
+  const okRes = await verifyObligationTicketSignature(authentic);
+  assert.equal(okRes.ok, true);
+
+  // Clearinghouse inflates the amount on an already-signed ticket -> FORGED_TICKET_SIGNATURE
+  const inflated = await verifyObligationTicketSignature({
+    ...authentic,
+    ticket: { ...ticket, amountRaw: 125_000n },
+  });
+  assert.equal(inflated.ok, false);
+  if (!inflated.ok) assert.equal(inflated.code, "FORGED_TICKET_SIGNATURE");
+
+  // Clearinghouse signs a fake ticket with its own key pretending to be operator -> FORGED_TICKET_SIGNATURE
+  const forged = await signObligationTicket(clearinghouseKey, ticket);
+  const forgedRes = await verifyObligationTicketSignature(forged);
+  assert.equal(forgedRes.ok, false);
+  if (!forgedRes.ok) assert.equal(forgedRes.code, "FORGED_TICKET_SIGNATURE");
 });
