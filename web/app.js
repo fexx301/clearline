@@ -219,8 +219,6 @@ async function refreshLiveChain() {
         blockNumber: Number.parseInt(blockHex, 16),
         whskSpotPriceUsdt,
         usdtTotalSupplyFormatted: Number((Number(BigInt(supplyHex)) / 1e6).toFixed(2)),
-        targetContractVerified: true,
-        targetContractName: "OptimismMintableERC20 (USDT)",
       };
     } catch {
       snapshot = null;
@@ -233,16 +231,16 @@ async function refreshLiveChain() {
     teleBlock.textContent = `#${snapshot.blockNumber.toLocaleString()}`;
     telePrice.textContent = `$${snapshot.whskSpotPriceUsdt.toFixed(4)} / WHSK`;
     teleSupply.textContent = `$${snapshot.usdtTotalSupplyFormatted.toLocaleString()} USDT`;
-    teleVerified.textContent = snapshot.targetContractVerified
+    teleVerified.textContent = snapshot.targetContractVerified === true
       ? `Verified · ${snapshot.targetContractName}`
-      : "Live RPC connected";
+      : "Verification unavailable";
   } else {
     dot.className = "status-dot warn";
     pillLabel.textContent = "HSK 177 · Offline Snapshot";
     teleBlock.textContent = "#30,694,370 (cached)";
     telePrice.textContent = "$0.0793 / WHSK (cached)";
-    teleSupply.textContent = "$1,172,801.25 USDT";
-    teleVerified.textContent = "OptimismMintableERC20 (cached)";
+    teleSupply.textContent = "$1,172,801.25 USDT (cached)";
+    teleVerified.textContent = "Verification unavailable";
   }
 }
 
@@ -1098,6 +1096,31 @@ function renderPlayground() {
    ============================================================ */
 
 function initEvents() {
+  const sectionsToggle = document.querySelector(".sections-toggle");
+  const primaryNav = document.getElementById("primaryNav");
+  const closeSections = () => sectionsToggle.setAttribute("aria-expanded", "false");
+
+  sectionsToggle.addEventListener("click", () => {
+    sectionsToggle.setAttribute("aria-expanded", String(sectionsToggle.getAttribute("aria-expanded") !== "true"));
+  });
+  document.addEventListener("click", (event) => {
+    if (!sectionsToggle.contains(event.target)) closeSections();
+  });
+  document.addEventListener("focusin", (event) => {
+    if (event.target !== sectionsToggle && !primaryNav.contains(event.target)) closeSections();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && sectionsToggle.getAttribute("aria-expanded") === "true") {
+      closeSections();
+      sectionsToggle.focus();
+    }
+  });
+  window.matchMedia("(max-width: 1100px)").addEventListener("change", closeSections);
+
+  document.querySelectorAll("[data-default-scenario]").forEach((link) => {
+    link.addEventListener("click", () => document.querySelector('.attack-tab[data-attack="default"]').click());
+  });
+
   document.querySelectorAll(".mode-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       document.querySelectorAll(".mode-btn").forEach((b) => {

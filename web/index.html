@@ -19,9 +19,10 @@
           <span class="badge badge-neutral">HSP Track 2</span>
         </a>
 
-        <nav class="nav-links" aria-label="Primary">
-          <a href="#compare">Why Clearline</a>
+        <button type="button" class="btn btn-secondary sections-toggle" aria-expanded="false" aria-controls="primaryNav">Sections</button>
+        <nav id="primaryNav" class="nav-links" aria-label="Primary">
           <a href="#graph">Live Graph</a>
+          <a href="#compare">Why Clearline</a>
           <a href="#hsp-checkout">HSP Checkout</a>
           <a href="#playground">Default &amp; Attacks</a>
           <a href="#verification">Verification</a>
@@ -32,7 +33,7 @@
             <span class="status-dot" id="chainDot"></span>
             <span class="mono" id="chainBlockLabel">HSK 177 · Syncing...</span>
           </div>
-          <a href="#graph" class="btn btn-primary btn-sm">Run Walkthrough</a>
+          <a href="#graph" class="btn btn-primary btn-sm">Explore the clearing graph</a>
         </div>
       </div>
     </header>
@@ -49,8 +50,8 @@
               instead of 44 across verified jobs. Bad work is struck before money moves.
             </p>
             <div class="hero-ctas">
-              <a href="#graph" class="btn btn-primary">Inspect Live Clearing Epoch</a>
-              <a href="#playground" class="btn btn-secondary">Test Default Attack</a>
+              <a href="#graph" class="btn btn-primary">Explore the clearing graph</a>
+              <a href="#playground" class="btn btn-secondary" data-default-scenario>Test Default Attack</a>
             </div>
           </div>
 
@@ -69,8 +70,8 @@
                 <span class="metric-label">Settlement volume reduction ($0.622 &rarr; $0.182)</span>
               </div>
               <div class="metric-cell">
-                <span class="metric-value mono">~5%</span>
-                <span class="metric-label">Bad work struck pre-settlement (2 of 24 jobs)</span>
+                <span class="metric-value mono">2 of 24</span>
+                <span class="metric-label">Jobs rejected before settlement ($0.0320 excluded)</span>
               </div>
               <div class="metric-cell">
                 <span class="metric-value mono">100%</span>
@@ -87,112 +88,7 @@
         </div>
       </section>
 
-      <!-- SECTION 1: 3-OPTION COMPARISON + 3 HUMAN DECISIONS -->
-      <section id="compare" class="section border-top">
-        <div class="container">
-          <div class="section-head">
-            <div>
-              <p class="eyebrow">WHY NOT JUST PAY LATER?</p>
-              <h2>Paying agents later is easy. Paying them later safely is Clearline.</h2>
-            </div>
-            <p class="section-note">
-              Other Track 2 entries make one agent payment safe. Clearline makes a whole network of agent payments
-              practical on HSP.
-            </p>
-          </div>
-
-          <div class="table-wrap">
-            <table class="comparison-table">
-              <thead>
-                <tr>
-                  <th scope="col">Comparison Dimension</th>
-                  <th scope="col">Pay every call</th>
-                  <th scope="col">End-of-day tab</th>
-                  <th scope="col" class="col-highlight">Clearline</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <th scope="row">Approval clicks (22 verified jobs)</th>
-                  <td class="mono">44 (48 if unverified)</td>
-                  <td class="mono">19 bilateral tabs (38 clicks)</td>
-                  <td class="col-highlight mono strong-emerald">2 (1 net debtor)</td>
-                </tr>
-                <tr>
-                  <th scope="row">Settlement volume moved</th>
-                  <td class="mono">$0.6220 verified ($0.6540 raw)</td>
-                  <td class="mono">$0.6220 gross</td>
-                  <td class="col-highlight mono strong-emerald">$0.1820 (70.7% reduction &mdash; cycles cancel)</td>
-                </tr>
-                <tr>
-                  <th scope="row">Bad work paid?</th>
-                  <td>Yes if paid before verification (no HSP refund API)</td>
-                  <td>Disputes are manual after the fact</td>
-                  <td class="col-highlight strong-emerald">Struck automatically before settlement (2 jobs, ~5%)</td>
-                </tr>
-                <tr>
-                  <th scope="row">An agent skips paying ($0.1820)</th>
-                  <td>n/a (pre-paid every call)</td>
-                  <td class="text-danger">Creditors lose $0.1820 (0% recovered)</td>
-                  <td class="col-highlight strong-emerald">Creditors paid 100%; bond ($0.050) + fund ($0.132) absorb loss; Round 2 auto-throttles until replenished</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-
-          <div class="two-col-cards">
-            <article class="card">
-              <span class="badge badge-neutral">HUMAN-IN-THE-LOOP BY DESIGN</span>
-              <h3>Clearline doesn&rsquo;t remove the human.</h3>
-              <p class="card-lead">It moves them to the three decisions that matter:</p>
-              <ol class="decision-list">
-                <li>
-                  <strong>How much risk:</strong> the human approves the reusable bond, which is a hard on-chain cap on
-                  what the agent can owe (<code class="inline-code">MARGIN_CAP_EXCEEDED</code>).
-                </li>
-                <li>
-                  <strong>With whom:</strong> the human approves the counterparty allowlist before any vendor can clear
-                  against their wallet.
-                </li>
-                <li>
-                  <strong>The final payment:</strong> the human completes both official HSP confirmations (sign +
-                  submit) on the single net settlement.
-                </li>
-              </ol>
-            </article>
-
-            <article class="card">
-              <span class="badge badge-neutral">WORKING CAPITAL VS. SETTLEMENT VOLUME</span>
-              <h3>Peak working capital ($0.40) is separate from settlement volume</h3>
-              <p class="card-lead">
-                $0.6220 &rarr; $0.1820 measures a 70.7% cut in settlement volume. Posted collateral ($0.40 across 5
-                wallets) is reusable working capital posted once across epochs, and automatically throttles new exposure
-                after any default until replenished.
-              </p>
-              <div class="capital-breakdown">
-                <div class="cap-row">
-                  <span>Initial Margin bond (per wallet)</span>
-                  <span class="mono">$0.0500 (reusable; backs up to $0.2000 net)</span>
-                </div>
-                <div class="cap-row">
-                  <span>Cover-1 Default Fund share (5 wallets)</span>
-                  <span class="mono">5 &times; $0.0300 = $0.1500 shared pool</span>
-                </div>
-                <div class="cap-row">
-                  <span>Post-default Round 2 rule</span>
-                  <span class="mono">Auto-throttles cap $0.2000 &rarr; $0.0680 until refilled</span>
-                </div>
-                <div class="cap-row">
-                  <span>Concurrent reservation &amp; anti-omission</span>
-                  <span class="mono">Monotonic debtorSeq + hash-chained receipts</span>
-                </div>
-              </div>
-            </article>
-          </div>
-        </div>
-      </section>
-
-      <!-- SECTION 2: LIVE GRAPH COLLAPSE + 5-WALLET DUE DILIGENCE DESK -->
+      <!-- SECTION 1: LIVE GRAPH COLLAPSE + 5-WALLET DUE DILIGENCE DESK -->
       <section id="graph" class="section border-top">
         <div class="container">
           <div class="section-head">
@@ -299,6 +195,7 @@
                 <span><i class="swatch swatch-red"></i>Bad-SLA deliverable (struck pre-settlement)</span>
                 <span><i class="swatch swatch-emerald"></i>Net HSP payment &rarr; CREATE2 receiver &rarr; atomic payout</span>
               </div>
+              <a class="btn btn-secondary graph-default-link" href="#playground" data-default-scenario>Test a debtor default</a>
             </div>
 
             <aside class="net-summary card">
@@ -373,6 +270,111 @@
                 <tbody id="ticketLedgerBody"></tbody>
               </table>
             </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 2: 3-OPTION COMPARISON + 3 HUMAN DECISIONS -->
+      <section id="compare" class="section border-top">
+        <div class="container">
+          <div class="section-head">
+            <div>
+              <p class="eyebrow">WHY NOT JUST PAY LATER?</p>
+              <h2>Paying agents later is easy. Paying them later safely is Clearline.</h2>
+            </div>
+            <p class="section-note">
+              Other Track 2 entries make one agent payment safe. Clearline makes a whole network of agent payments
+              practical on HSP.
+            </p>
+          </div>
+
+          <div class="table-wrap">
+            <table class="comparison-table">
+              <thead>
+                <tr>
+                  <th scope="col">Comparison Dimension</th>
+                  <th scope="col">Pay every call</th>
+                  <th scope="col">End-of-day tab</th>
+                  <th scope="col" class="col-highlight">Clearline</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Approval clicks (22 verified jobs)</th>
+                  <td class="mono">44 (48 if unverified)</td>
+                  <td class="mono">19 bilateral tabs (38 clicks)</td>
+                  <td class="col-highlight mono strong-emerald">2 (1 net debtor)</td>
+                </tr>
+                <tr>
+                  <th scope="row">Settlement volume moved</th>
+                  <td class="mono">$0.6220 verified ($0.6540 raw)</td>
+                  <td class="mono">$0.6220 gross</td>
+                  <td class="col-highlight mono strong-emerald">$0.1820 (70.7% reduction &mdash; cycles cancel)</td>
+                </tr>
+                <tr>
+                  <th scope="row">Bad work paid?</th>
+                  <td>Yes if paid before verification (no HSP refund API)</td>
+                  <td>Disputes are manual after the fact</td>
+                  <td class="col-highlight strong-emerald">2 of 24 jobs rejected before settlement ($0.0320 excluded)</td>
+                </tr>
+                <tr>
+                  <th scope="row">An agent skips paying ($0.1820)</th>
+                  <td>n/a (pre-paid every call)</td>
+                  <td class="text-danger">Creditors lose $0.1820 (0% recovered)</td>
+                  <td class="col-highlight strong-emerald">Creditors paid 100%; bond ($0.050) + fund ($0.132) absorb loss; Round 2 auto-throttles until replenished</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="two-col-cards">
+            <article class="card">
+              <span class="badge badge-neutral">HUMAN-IN-THE-LOOP BY DESIGN</span>
+              <h3>Clearline doesn&rsquo;t remove the human.</h3>
+              <p class="card-lead">It moves them to the three decisions that matter:</p>
+              <ol class="decision-list">
+                <li>
+                  <strong>How much risk:</strong> the human approves the reusable bond, which is a hard on-chain cap on
+                  what the agent can owe (<code class="inline-code">MARGIN_CAP_EXCEEDED</code>).
+                </li>
+                <li>
+                  <strong>With whom:</strong> the human approves the counterparty allowlist before any vendor can clear
+                  against their wallet.
+                </li>
+                <li>
+                  <strong>The final payment:</strong> the human completes both official HSP confirmations (sign +
+                  submit) on the single net settlement.
+                </li>
+              </ol>
+            </article>
+
+            <article class="card">
+              <span class="badge badge-neutral">WORKING CAPITAL VS. SETTLEMENT VOLUME</span>
+              <h3>Peak working capital ($0.40) is separate from settlement volume</h3>
+              <p class="card-lead">
+                $0.6220 &rarr; $0.1820 measures a 70.7% cut in settlement volume. Posted collateral ($0.40 across 5
+                wallets) is reusable working capital posted once across epochs, and automatically throttles new exposure
+                after any default until replenished.
+              </p>
+              <div class="capital-breakdown">
+                <div class="cap-row">
+                  <span>Initial Margin bond (per wallet)</span>
+                  <span class="mono">$0.0500 (reusable; backs up to $0.2000 net)</span>
+                </div>
+                <div class="cap-row">
+                  <span>Cover-1 Default Fund share (5 wallets)</span>
+                  <span class="mono">5 &times; $0.0300 = $0.1500 shared pool</span>
+                </div>
+                <div class="cap-row">
+                  <span>Post-default Round 2 rule</span>
+                  <span class="mono">Auto-throttles cap $0.2000 &rarr; $0.0680 until refilled</span>
+                </div>
+                <div class="cap-row">
+                  <span>Concurrent reservation &amp; anti-omission</span>
+                  <span class="mono">Monotonic debtorSeq + hash-chained receipts</span>
+                </div>
+              </div>
+            </article>
           </div>
         </div>
       </section>
