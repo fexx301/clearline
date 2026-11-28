@@ -43,6 +43,7 @@ async function rpcCall<T = string>(method: string, params: unknown[]): Promise<T
   const res = await fetch(HSK_MAINNET_RPC, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
+    signal: AbortSignal.timeout(8_000),
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
   });
   if (!res.ok) throw new Error(`HSK RPC HTTP ${res.status}`);
@@ -92,7 +93,9 @@ export async function fetchLiveHashKeySnapshot(
       "latest",
     ]),
     rpcCall<string>("eth_getTransactionCount", [HSK_MAINNET_ADDRESSES.HSP_PROD_RELAYER, "latest"]),
-    fetch(`${HSK_BLOCKSCOUT_API}/smart-contracts/${targetAddress}`)
+    fetch(`${HSK_BLOCKSCOUT_API}/smart-contracts/${targetAddress}`, {
+      signal: AbortSignal.timeout(8_000),
+    })
       .then((r) => (r.ok ? r.json() : {}))
       .catch(() => ({})),
   ]);

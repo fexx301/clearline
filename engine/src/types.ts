@@ -91,6 +91,7 @@ export interface AdmissionReceipt {
 }
 
 export type RefusalCode =
+  | "INVALID_TICKET"
   | "MARGIN_CAP_EXCEEDED"
   | "COVER1_POOL_UNDERFUNDED"
   | "CONCURRENT_CAPACITY_CONFLICT"
@@ -135,6 +136,7 @@ export interface HspPreparePaymentReply {
       verifyingContract: HexAddress;
     };
     primaryType: "TransferWithAuthorization" | "PermitTransferFrom";
+    types?: Record<string, Array<{ name: string; type: string }>>;
     message: Record<string, unknown>;
   };
   payment_payload: Record<string, unknown>;

@@ -83,7 +83,10 @@ export class HspMcpClient {
   }
 
   async checkHealth(): Promise<{ ok: boolean; status: number; body: string }> {
-    const res = await fetch(`${this.baseUrl}health`, { method: "GET" });
+    const res = await fetch(`${this.baseUrl}health`, {
+      method: "GET",
+      signal: AbortSignal.timeout(10_000),
+    });
     const body = await res.text();
     return { ok: res.ok && body.includes("ok"), status: res.status, body };
   }
@@ -100,6 +103,7 @@ export class HspMcpClient {
     const res = await fetch(this.baseUrl, {
       method: "POST",
       headers,
+      signal: AbortSignal.timeout(15_000),
       body: JSON.stringify({
         jsonrpc: "2.0",
         id: this.rpcId++,
@@ -144,6 +148,20 @@ export class HspMcpClient {
       capabilities: {},
       clientInfo: { name: "clearline-payment-agent", version: "0.1.0" },
     });
+    // Send MCP Streamable HTTP `notifications/initialized` handshake (202 Accepted / empty body expected)
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+    };
+    if (this.sessionId) {
+      headers["Mcp-Session-Id"] = this.sessionId;
+    }
+    await fetch(this.baseUrl, {
+      method: "POST",
+      headers,
+      signal: AbortSignal.timeout(10_000),
+      body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+    }).catch(() => undefined);
   }
 
   async listTools(): Promise<{ names: string[]; missing: string[]; schemas: Record<string, unknown> }> {
@@ -248,6 +266,11 @@ export function buildMockPreparePaymentReply(params: {
   const nowSec = Math.floor(Date.now() / 1000);
   const expSec = nowSec + (params.expiresInSec ?? 300);
   const protocol = params.protocol ?? "eip3009";
+  const isPermit2 = protocol === "permit2";
+  const verifyingContract = isPermit2
+    ? ("0x000000000022D473030F116dDEE9F6B43aC78BA3" as HexAddress)
+    : params.tokenAddress;
+
   return {
     flow_id: `mock-flow-${params.paymentRequestId}`,
     payment_request_id: params.paymentRequestId,
@@ -257,21 +280,68 @@ export function buildMockPreparePaymentReply(params: {
     cart_hash: "a".repeat(64),
     quote_expires_at: new Date(expSec * 1000).toISOString(),
     eip712: {
-      domain: {
-        name: "USDC",
-        version: "2",
-        chainId: `0x${params.chainId.toString(16)}`,
-        verifyingContract: params.tokenAddress,
-      },
-      primaryType: protocol === "eip3009" ? "TransferWithAuthorization" : "PermitTransferFrom",
-      message: {
-        from: params.payer,
-        to: params.payTo,
-        value: params.tokenTotalRaw.toString(),
-        validAfter: nowSec - 10,
-        validBefore: nowSec + 3600,
-        nonce: "0x" + "11".repeat(32),
-      },
+      domain: isPermit2
+        ? {
+            name: "Permit2",
+            chainId: `0x${params.chainId.toString(16)}`,
+            verifyingContract,
+          }
+        : {
+            name: "USDC",
+            version: "2",
+            chainId: `0x${params.chainId.toString(16)}`,
+            verifyingContract,
+          },
+      primaryType: isPermit2 ? "PermitTransferFrom" : "TransferWithAuthorization",
+      types: isPermit2
+        ? {
+            EIP712Domain: [
+              { name: "name", type: "string" },
+              { name: "chainId", type: "uint256" },
+              { name: "verifyingContract", type: "address" },
+            ],
+            TokenPermissions: [
+              { name: "token", type: "address" },
+              { name: "amount", type: "uint256" },
+            ],
+            PermitTransferFrom: [
+              { name: "permitted", type: "TokenPermissions" },
+              { name: "spender", type: "address" },
+              { name: "nonce", type: "uint256" },
+              { name: "deadline", type: "uint256" },
+            ],
+          }
+        : {
+            EIP712Domain: [
+              { name: "name", type: "string" },
+              { name: "version", type: "string" },
+              { name: "chainId", type: "uint256" },
+              { name: "verifyingContract", type: "address" },
+            ],
+            TransferWithAuthorization: [
+              { name: "from", type: "address" },
+              { name: "to", type: "address" },
+              { name: "value", type: "uint256" },
+              { name: "validAfter", type: "uint256" },
+              { name: "validBefore", type: "uint256" },
+              { name: "nonce", type: "bytes32" },
+            ],
+          },
+      message: isPermit2
+        ? {
+            permitted: { token: params.tokenAddress, amount: params.tokenTotalRaw.toString() },
+            spender: "0x1aaA5E4371aAdf96bEfb5bd2Af4d896FD16915Ea",
+            nonce: "1",
+            deadline: String(nowSec + 3600),
+          }
+        : {
+            from: params.payer,
+            to: params.payTo,
+            value: params.tokenTotalRaw.toString(),
+            validAfter: String(nowSec - 10),
+            validBefore: String(nowSec + 3600),
+            nonce: "0x" + "11".repeat(32),
+          },
     },
     payment_payload: { x402Version: 2, payload: { signature: "" } },
     payment_mandate_contents: { payment_mandate_id: params.paymentRequestId },

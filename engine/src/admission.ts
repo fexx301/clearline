@@ -89,8 +89,29 @@ export function admitObligationTicket(
   existingTickets: ObligationTicket[],
   availableDefaultFundRaw?: bigint,
 ): Verdict<MarginSnapshot> {
+  if (candidate.amountRaw <= 0n) {
+    return {
+      ok: false,
+      code: "INVALID_TICKET",
+      reason: `Ticket ${candidate.id} amountRaw must be strictly positive (got ${candidate.amountRaw})`,
+    };
+  }
   const payerKey = candidate.payer.toLowerCase();
   const payeeKey = candidate.payee.toLowerCase();
+  if (payerKey === payeeKey) {
+    return {
+      ok: false,
+      code: "INVALID_TICKET",
+      reason: `Ticket ${candidate.id} cannot pay itself (${candidate.payer})`,
+    };
+  }
+  if (existingTickets.some((t) => t.id === candidate.id)) {
+    return {
+      ok: false,
+      code: "INVALID_TICKET",
+      reason: `Duplicate ticket id ${candidate.id} already admitted`,
+    };
+  }
   const payer = operatorsByAddr.get(payerKey);
   const payee = operatorsByAddr.get(payeeKey);
 

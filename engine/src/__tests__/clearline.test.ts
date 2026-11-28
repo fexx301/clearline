@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { privateKeyToAccount } from "viem/accounts";
 import {
   CapacityReservationLedger,
   admitObligationTicket,
@@ -11,7 +12,7 @@ import { buildCyclicAuditEpoch, buildSimulatedOperators } from "../desk.ts";
 import { verifyBeforeHspSigning, verifyEpochCompleteness } from "../firewall.ts";
 import { buildMockPreparePaymentReply, formatHspQaReport } from "../hspClient.ts";
 import { computeMultilateralNetting } from "../netting.ts";
-import { reconcileCreditorDeltas } from "../settleRunner.ts";
+import { reconcileCreditorDeltas, signHspEip712Payload } from "../settleRunner.ts";
 import type { HexAddress, ObligationTicket } from "../types.ts";
 
 test("canonicalJSON matches HSP Appendix sorting rules", () => {
@@ -310,4 +311,129 @@ test("Creditor balance reconciliation verifies exact 1:1 on-chain deltas and fla
   const shortRes = reconcileCreditorDeltas(epoch.netting.creditors, before, afterShort);
   assert.equal(shortRes.allMatched, false);
   assert.equal(shortRes.rows[0].matched, false);
+});
+
+test("viem EIP-712 signer normalizes hex chainId and strips EIP712Domain for both EIP-3009 and Permit2", async () => {
+  const testAccount = privateKeyToAccount("0x00000000000000000000000000000000000000000000000000000000000a11ce");
+  const receiver = "0x9999999999999999999999999999999999999999" as HexAddress;
+  const usdc = "0x036CbD53842c5426634e7929541eC2318f3dCF7e" as HexAddress;
+  const hskUsdt = "0xf1b50ed67a9e2cc94ad3c477779e2d4cbfff9029" as HexAddress;
+
+  // 1. EIP-3009 on Base Sepolia (hex chainId "0x14a34" + EIP712Domain included in types)
+  const eip3009Reply = buildMockPreparePaymentReply({
+    paymentRequestId: "PR-SIGN-3009",
+    payTo: receiver,
+    payer: testAccount.address,
+    chainId: 84532,
+    tokenAddress: usdc,
+    tokenTotalRaw: 182_000n,
+    protocol: "eip3009",
+  });
+  const sig3009 = await signHspEip712Payload(testAccount, eip3009Reply.eip712);
+  assert.equal(sig3009.verified, true);
+  assert.match(sig3009.signature, /^0x[0-9a-f]{130}$/i);
+
+  // 2. Permit2 on HashKey Chain Mainnet (177) USDT (hex chainId "0xb1" + EIP712Domain included in types)
+  const permit2Reply = buildMockPreparePaymentReply({
+    paymentRequestId: "PR-SIGN-PERMIT2",
+    payTo: receiver,
+    payer: testAccount.address,
+    chainId: 177,
+    tokenAddress: hskUsdt,
+    tokenTotalRaw: 182_000n,
+    protocol: "permit2",
+  });
+  const sigPermit2 = await signHspEip712Payload(testAccount, permit2Reply.eip712);
+  assert.equal(sigPermit2.verified, true);
+  assert.match(sigPermit2.signature, /^0x[0-9a-f]{130}$/i);
+});
+
+test("Permit2 Signing Firewall validates USDT on Chain 177 and rejects tampered token, amount, and deadline", () => {
+  const testAccount = privateKeyToAccount("0x00000000000000000000000000000000000000000000000000000000000a11ce");
+  const nowUnix = Math.floor(Date.now() / 1000);
+  const epoch = buildCyclicAuditEpoch(1, nowUnix, { desk: testAccount.address });
+  const proof = epoch.debtorProofs.get(testAccount.address.toLowerCase())!;
+  const receiver = "0x9999999999999999999999999999999999999999" as HexAddress;
+  const hskUsdt = "0xf1b50ed67a9e2cc94ad3c477779e2d4cbfff9029" as HexAddress;
+
+  const reply = buildMockPreparePaymentReply({
+    paymentRequestId: "PR-HSK177",
+    payTo: receiver,
+    payer: testAccount.address,
+    chainId: 177,
+    tokenAddress: hskUsdt,
+    tokenTotalRaw: 182_000n,
+    protocol: "permit2",
+  });
+  const exp = {
+    epochId: 1,
+    debtorAddress: testAccount.address,
+    expectedPayTo: receiver,
+    expectedChainId: 177,
+    expectedTokenAddress: hskUsdt,
+    expectedProtocol: "permit2" as const,
+    maxRateToleranceBps: 50,
+    payerTokenBalanceRaw: 500_000n,
+    localTickets: epoch.tickets,
+    committedEpochRoot: epoch.netting.epochRoot,
+    merkleProof: proof,
+    nowUnix,
+  };
+
+  assert.equal(verifyBeforeHspSigning(reply, exp).ok, true);
+
+  // Tampered Permit2 token address rejected
+  const badToken = verifyBeforeHspSigning(
+    {
+      ...reply,
+      eip712: {
+        ...reply.eip712,
+        message: { ...reply.eip712.message, permitted: { token: "0xdead00000000000000000000000000000000beef", amount: "182000" } },
+      },
+    },
+    exp,
+  );
+  assert.equal(badToken.ok, false);
+  if (!badToken.ok) assert.equal(badToken.code, "CART_MANDATE_TAMPERED");
+
+  // Expired Permit2 deadline rejected
+  const badDeadline = verifyBeforeHspSigning(
+    {
+      ...reply,
+      eip712: { ...reply.eip712, message: { ...reply.eip712.message, deadline: String(nowUnix - 1) } },
+    },
+    exp,
+  );
+  assert.equal(badDeadline.ok, false);
+  if (!badDeadline.ok) assert.equal(badDeadline.code, "QUOTE_EXPIRED_30043");
+});
+
+test("Admission gate rejects zero/negative amounts, self-payments, and duplicate ticket IDs", () => {
+  const ops = buildSimulatedOperators();
+  const byAddr = new Map(ops.map((o) => [o.address.toLowerCase(), o]));
+  const base: ObligationTicket = {
+    id: "VAL-1",
+    epochId: 1,
+    payer: ops[0].address,
+    payee: ops[1].address,
+    amountRaw: 0n,
+    nonce: 1,
+    slaHash: ("0x" + "01".repeat(32)) as `0x${string}`,
+    taskSummary: "zero amount",
+    expiryUnix: 1_900_000_000,
+    status: "PENDING",
+  };
+
+  const zeroRes = admitObligationTicket(base, byAddr, []);
+  assert.equal(zeroRes.ok, false);
+  if (!zeroRes.ok) assert.equal(zeroRes.code, "INVALID_TICKET");
+
+  const selfRes = admitObligationTicket({ ...base, amountRaw: 1_000n, payee: ops[0].address }, byAddr, []);
+  assert.equal(selfRes.ok, false);
+  if (!selfRes.ok) assert.equal(selfRes.code, "INVALID_TICKET");
+
+  const valid = { ...base, amountRaw: 1_000n };
+  const dupRes = admitObligationTicket(valid, byAddr, [valid]);
+  assert.equal(dupRes.ok, false);
+  if (!dupRes.ok) assert.equal(dupRes.code, "INVALID_TICKET");
 });

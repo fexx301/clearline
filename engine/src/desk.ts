@@ -15,13 +15,15 @@ import type { HexAddress, ObligationTicket, OperatorProfile } from "./types.ts";
  * Because these cycles cancel out, multilateral net settlement ($0.1820 = 29.3% of $0.6220 valid gross)
  * stays strictly below both gross per-call settlement AND plain end-of-day per-payee batching!
  */
-export function buildSimulatedOperators(): OperatorProfile[] {
-  const addrs: Record<string, HexAddress> = {
-    desk: "0x1000000000000000000000000000000000000001",
-    audit: "0x2000000000000000000000000000000000000002",
-    depth: "0x3000000000000000000000000000000000000003",
-    feed: "0x4000000000000000000000000000000000000004",
-    veri: "0x5000000000000000000000000000000000000005",
+export type OperatorAddressOverrides = Partial<Record<"desk" | "audit" | "depth" | "feed" | "veri", HexAddress>>;
+
+export function buildSimulatedOperators(overrides?: OperatorAddressOverrides): OperatorProfile[] {
+  const addrs: Record<"desk" | "audit" | "depth" | "feed" | "veri", HexAddress> = {
+    desk: overrides?.desk ?? "0x1000000000000000000000000000000000000001",
+    audit: overrides?.audit ?? "0x2000000000000000000000000000000000000002",
+    depth: overrides?.depth ?? "0x3000000000000000000000000000000000000003",
+    feed: overrides?.feed ?? "0x4000000000000000000000000000000000000004",
+    veri: overrides?.veri ?? "0x5000000000000000000000000000000000000005",
   };
   const all = Object.values(addrs);
   const others = (self: HexAddress) => all.filter((a) => a !== self);
@@ -82,8 +84,12 @@ export function buildSimulatedOperators(): OperatorProfile[] {
  * - 22 valid calls = $0.6220 gross
  * - 1 net HSP settlement = $0.1820 (29.3% of valid gross; 2 approval clicks instead of 48)
  */
-export function buildCyclicAuditEpoch(epochId: number, nowUnix: number = Math.floor(Date.now() / 1000)) {
-  const operators = buildSimulatedOperators();
+export function buildCyclicAuditEpoch(
+  epochId: number,
+  nowUnix: number = Math.floor(Date.now() / 1000),
+  addressOverrides?: OperatorAddressOverrides,
+) {
+  const operators = buildSimulatedOperators(addressOverrides);
   const byId = new Map(operators.map((o) => [o.id, o]));
   const byAddr = new Map(operators.map((o) => [o.address.toLowerCase(), o]));
 

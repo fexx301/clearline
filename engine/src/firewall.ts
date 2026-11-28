@@ -10,6 +10,8 @@ import type {
   Verdict,
 } from "./types.ts";
 
+export const CANONICAL_PERMIT2 = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
+
 export interface FirewallExpectation {
   epochId: number;
   debtorAddress: HexAddress;
@@ -17,6 +19,8 @@ export interface FirewallExpectation {
   expectedChainId: number;
   expectedTokenAddress: HexAddress;
   expectedProtocol: "eip3009" | "permit2";
+  /** Optional override for Permit2 verifyingContract (defaults to Canonical Permit2) */
+  expectedPermit2Address?: HexAddress;
   /** Maximum FX/fee tolerance above exact net debit (e.g. 50 bps = 0.5% for HSP usd_amount_rate) */
   maxRateToleranceBps: number;
   /** Payer wallet's verified balance of expectedTokenAddress in raw units */
@@ -158,7 +162,7 @@ export function verifyBeforeHspSigning(
     };
   }
 
-  // Cross-check EIP-3009 embedded `to`, `from`, `value` directly against top-level fields
+  // Cross-check EIP-3009 or Permit2 embedded signed message fields directly against top-level fields
   if (exp.expectedProtocol === "eip3009") {
     const msg = reply.eip712.message;
     const msgTo = String(msg.to ?? "").toLowerCase();
@@ -170,6 +174,37 @@ export function verifyBeforeHspSigning(
         code: "CART_MANDATE_TAMPERED",
         reason: "EIP-3009 signed message fields disagree with expected pay_to / payer / token_total_raw",
         details: { msgTo, msgFrom, msgVal: msgVal.toString() },
+      };
+    }
+  } else {
+    // Permit2 (`PermitTransferFrom`) — used by HashKey Chain Mainnet (177) USDT
+    const expectedPermit2 = (exp.expectedPermit2Address ?? CANONICAL_PERMIT2).toLowerCase();
+    if (reply.eip712.domain.verifyingContract.toLowerCase() !== expectedPermit2) {
+      return {
+        ok: false,
+        code: "CART_MANDATE_TAMPERED",
+        reason: `Permit2 verifyingContract mismatch: expected ${expectedPermit2}, got ${reply.eip712.domain.verifyingContract}`,
+      };
+    }
+    const msg = reply.eip712.message;
+    const permitted = (msg.permitted ?? {}) as Record<string, unknown>;
+    const permToken = String(permitted.token ?? "").toLowerCase();
+    const permAmt = BigInt(String(permitted.amount ?? "0"));
+    const deadline = BigInt(String(msg.deadline ?? "0"));
+    const nowSec = BigInt(exp.nowUnix ?? Math.floor(Date.now() / 1000));
+    if (permToken !== exp.expectedTokenAddress.toLowerCase() || permAmt !== tokenTotalRaw) {
+      return {
+        ok: false,
+        code: "CART_MANDATE_TAMPERED",
+        reason: "Permit2 embedded permitted.token or permitted.amount disagrees with expected token / token_total_raw",
+        details: { permToken, permAmt: permAmt.toString(), expectedToken: exp.expectedTokenAddress },
+      };
+    }
+    if (deadline <= nowSec) {
+      return {
+        ok: false,
+        code: "QUOTE_EXPIRED_30043",
+        reason: `Permit2 deadline (${deadline}) already elapsed relative to now (${nowSec})`,
       };
     }
   }
