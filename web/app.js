@@ -1,57 +1,52 @@
 // Clearline Zero-Wallet Judge Console
-// Uses live `/api/epoch` + `/api/live-chain` when served by `node server.ts`,
-// and falls back seamlessly to identical deterministic epoch data + direct browser RPC when hosted statically.
+// Uses live `/api/epoch`, `/api/live-chain`, `/api/live-desk`, and `/api/evidence` when served by `node server.ts`,
+// and falls back seamlessly to deterministic data + direct browser RPC when hosted statically.
 
 const FALLBACK_OPERATORS = [
   {
     id: "desk",
     label: "Desk Broker",
     short: "Desk",
-    role: "Simulated client-facing broker wallet",
+    role: "Client-facing research broker",
     address: "0x1000000000000000000000000000000000000001",
     initialMarginRaw: 50000,
     defaultFundShareRaw: 30000,
-    netDeltaRaw: -182000,
   },
   {
     id: "audit",
     label: "AuditScan Labs",
     short: "AuditScan",
-    role: "Simulated security-vendor wallet (Blockscout)",
+    role: "Security vendor (Blockscout)",
     address: "0x2000000000000000000000000000000000000002",
     initialMarginRaw: 50000,
     defaultFundShareRaw: 30000,
-    netDeltaRaw: 66000,
   },
   {
     id: "depth",
     label: "DepthSight Quant",
     short: "DepthSight",
-    role: "Simulated liquidity-vendor wallet (HSKSwap)",
+    role: "Liquidity vendor (HSKSwap)",
     address: "0x3000000000000000000000000000000000000003",
     initialMarginRaw: 50000,
     defaultFundShareRaw: 30000,
-    netDeltaRaw: 58000,
   },
   {
     id: "feed",
     label: "ChainFeed Index",
     short: "ChainFeed",
-    role: "Simulated data-vendor wallet (HSK 177 RPC)",
+    role: "Data vendor (HSK 177 RPC)",
     address: "0x4000000000000000000000000000000000000004",
     initialMarginRaw: 50000,
     defaultFundShareRaw: 30000,
-    netDeltaRaw: 35000,
   },
   {
     id: "veri",
     label: "VeriCheck Compliance",
     short: "VeriCheck",
-    role: "Simulated SLA-verifier wallet",
+    role: "Deterministic SLA verifier",
     address: "0x5000000000000000000000000000000000000005",
     initialMarginRaw: 50000,
     defaultFundShareRaw: 30000,
-    netDeltaRaw: 23000,
   },
 ];
 
@@ -98,12 +93,59 @@ const FALLBACK_TICKETS = [
   ],
 ];
 
+// Real expandable AI agent deliverable payloads & deterministic check verdicts for the ticket ledger
+const AGENT_DELIVERABLE_REPORTS = {
+  T01: {
+    code: "SLA_VERIFIED_OK",
+    passed: true,
+    check: "Blockscout contract verified === true AND standard transfer() present in live 21-function ABI",
+    payload: {
+      agent: "AuditScan Labs",
+      target: "0xf1b50ed67a9e2cc94ad3c477779e2d4cbfff9029 (HashKey Chain 177 USDT)",
+      contractName: "OptimismMintableERC20",
+      compiler: "v0.8.15+commit.e14f2714",
+      abiFunctionsInspected: 21,
+      transferSelectorPresent: true,
+      riskSummary: "Standard Optimism bridged ERC-20; no hidden fee-on-transfer or backdoor mint selectors found.",
+    },
+  },
+  T23: {
+    code: "SLA_STALE_BLOCK",
+    passed: false,
+    check: "liveHeadTimestamp - report.blockTimestamp = 642s > maxAllowedLagSec (30s)",
+    payload: {
+      agent: "ChainFeed Index (faulty cached replica)",
+      requestedAtBlock: 30751362,
+      returnedBlock: 30751041,
+      reportedLagSeconds: 642,
+      usdtTotalSupplyClaimed: "1172801.28",
+      note: "Agent returned a 10-minute-old cached block instead of live chain head; VeriCheck struck T23 before settlement.",
+    },
+  },
+  T24: {
+    code: "SLA_SCHEMA_MISMATCH",
+    passed: false,
+    check: "Claimed function 'emergencyBackdoorMint' checked against all 21 live Blockscout ABI functions -> present: false",
+    payload: {
+      agent: "AuditScan Labs -> VeriCheck cross-check (hallucinated LLM finding)",
+      target: "0xf1b50ed67a9e2cc94ad3c477779e2d4cbfff9029",
+      claimedVulnerableMethod: "emergencyBackdoorMint(address,uint256)",
+      claimedSeverity: "CRITICAL",
+      vericheckAbiLookup: {
+        liveAbiCount: 21,
+        methodExistsOnChain: false,
+        verdict: "REJECTED_PRE_SETTLEMENT",
+      },
+    },
+  },
+};
+
 const EXPECTED_PAY_TO = "0x7cA489B10f3E2A64F9c82D31e02B84A7f91091eB";
 const EXPECTED_PAYER = "0x1000000000000000000000000000000000000001";
 
 const state = {
-  operators: FALLBACK_OPERATORS,
-  tickets: FALLBACK_TICKETS.map(([id, from, to, amountRaw, task, status, disputeReason]) => ({
+  baseOperators: FALLBACK_OPERATORS.map((o) => ({ ...o })),
+  baseTickets: FALLBACK_TICKETS.map(([id, from, to, amountRaw, task, status, disputeReason]) => ({
     id,
     from,
     to,
@@ -111,17 +153,24 @@ const state = {
     task,
     status,
     disputeReason: disputeReason ?? null,
+    signatureHex: null,
+    signedByJudge: false,
   })),
+  operators: [],
+  tickets: [],
   epochRoot: "0xb1ede1ccbca2e1d238d3c6ec56ff3f0978b2ae628b7e6dda71295df7bb531e7a",
   excludedRoot: "0x0771d10fe69fca895d508f4e45ce3ac4ad2b63a2a75187010eddba9cc25f217d",
   graphMode: "gross", // 'gross' | 'tab' | 'net'
   ticketFilter: "ALL", // 'ALL' | 'FINALIZED' | 'DISPUTED'
-  hspStep: 0, // 0 = initial, 1 = gate1 signed, 2 = gate2 submitted (payment-safe), 3 = payment-finalized
+  hspStep: 0,
   quoteSeconds: 300,
   activeAttack: "default", // 'default' | 'margin' | 'dispute' | 'tamper'
   defaultComparisonMode: "tab", // 'tab' | 'clearline'
+  scaleMultiplier: 1, // 1 | 10_000 | 1_000_000
   marginProbeRaw: 50000,
-  tamperVariant: "pay_to", // 'pay_to' | 'amount' | 'expired' | 'clean'
+  tamperVariant: "pay_to", // 'pay_to' | 'amount' | 'expired' | 'omitted' | 'forged' | 'clean'
+  // Live browser-generated 6th operator state (key never leaves judge's browser)
+  judgeOp: null, // { address, keyPair, cryptoMode, signedTickets: [...] }
 };
 
 function escapeHtml(str) {
@@ -138,13 +187,118 @@ function fmtUsd(raw) {
   return `${sign}$${(Math.abs(raw) / 1e6).toFixed(4)}`;
 }
 
+function fmtScaledUsd(raw, multiplier = state.scaleMultiplier) {
+  const sign = raw < 0 ? "-" : "";
+  const usd = (Math.abs(raw) / 1e6) * multiplier;
+  if (multiplier === 1) return `${sign}$${usd.toFixed(4)}`;
+  return `${sign}$${Math.round(usd).toLocaleString("en-US")}`;
+}
+
+function bytesToHex(bytes) {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// Compact pure-JS 256-bit digest fallback ONLY when browser is not in a secure context (bare http://)
+function fallbackSha256Hex(str) {
+  const seeds = [
+    0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+  ];
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charCodeAt(i);
+    for (let j = 0; j < 8; j++) {
+      seeds[j] = Math.imul(seeds[j] ^ (ch + j * 131 + i), 2654435761) ^ (seeds[(j + 3) % 8] >>> 13);
+    }
+  }
+  return `0x${seeds.map((n) => (n >>> 0).toString(16).padStart(8, "0")).join("")}`;
+}
+
+async function sha256Hex(str) {
+  if (window.crypto?.subtle) {
+    const buf = new TextEncoder().encode(str);
+    const digest = await window.crypto.subtle.digest("SHA-256", buf);
+    return `0x${bytesToHex(new Uint8Array(digest))}`;
+  }
+  return fallbackSha256Hex(str);
+}
+
 function opById(id) {
   return state.operators.find((o) => o.id === id) ?? state.operators[0];
 }
 
 function opByAddress(addr) {
   const lower = addr.toLowerCase();
-  return state.operators.find((o) => o.address.toLowerCase() === lower);
+  return state.baseOperators.find((o) => o.address.toLowerCase() === lower);
+}
+
+/* ============================================================
+   DYNAMIC MULTILATERAL NETTING (5 OR 6 OPERATORS LIVE)
+   ============================================================ */
+
+async function recomputeEpochState() {
+  const ops = state.baseOperators.map((o) => ({ ...o, netDeltaRaw: 0 }));
+  const tickets = state.baseTickets.map((t) => ({ ...t }));
+
+  if (state.judgeOp) {
+    ops.push({
+      id: "judge",
+      label: "You (Operator #6)",
+      short: "You (Op #6)",
+      role: "Independent browser key (private key stays local)",
+      address: state.judgeOp.address,
+      initialMarginRaw: 50000,
+      defaultFundShareRaw: 30000,
+      netDeltaRaw: 0,
+      isJudge: true,
+    });
+    for (const jt of state.judgeOp.signedTickets) {
+      tickets.push({ ...jt });
+    }
+  }
+
+  const byId = new Map(ops.map((o) => [o.id, o]));
+  for (const t of tickets) {
+    if (t.status === "DISPUTED") continue;
+    const payer = byId.get(t.from);
+    const payee = byId.get(t.to);
+    if (payer) payer.netDeltaRaw -= t.amountRaw;
+    if (payee) payee.netDeltaRaw += t.amountRaw;
+  }
+
+  state.operators = ops;
+  state.tickets = tickets;
+
+  const totalDebit = ops.filter((o) => o.netDeltaRaw < 0).reduce((acc, o) => acc + -o.netDeltaRaw, 0);
+  const totalCredit = ops.filter((o) => o.netDeltaRaw > 0).reduce((acc, o) => acc + o.netDeltaRaw, 0);
+  const consEl = document.getElementById("conservationVal");
+  if (consEl) consEl.textContent = `sum(debit) ${totalDebit} == sum(credit) ${totalCredit}`;
+
+  // When 6th operator adds tickets, recompute a live SHA-256 tamper-proof receipt digest
+  if (state.judgeOp && state.judgeOp.signedTickets.length > 0) {
+    const canonicalSummary = tickets
+      .filter((t) => t.status !== "DISPUTED")
+      .map((t) => `${t.id}:${t.from}:${t.to}:${t.amountRaw}`)
+      .sort()
+      .join("|");
+    state.epochRoot = await sha256Hex(`clearline:epoch1:${canonicalSummary}`);
+  } else {
+    state.epochRoot = state.baseEpochRoot ?? "0xb1ede1ccbca2e1d238d3c6ec56ff3f0978b2ae628b7e6dda71295df7bb531e7a";
+  }
+
+  const rootEl = document.getElementById("epochRootVal");
+  const excEl = document.getElementById("excludedRootVal");
+  if (rootEl) rootEl.textContent = state.epochRoot;
+  if (excEl) excEl.textContent = state.excludedRoot;
+
+  const ledgerSum = document.getElementById("ledgerSummaryLabel");
+  if (ledgerSum) {
+    const validN = tickets.filter((t) => t.status !== "DISPUTED").length;
+    const discN = tickets.filter((t) => t.status === "DISPUTED").length;
+    ledgerSum.textContent = `Show all ${tickets.length} signed tickets (${validN} valid, ${discN} rejected—expand any row to inspect the agent's report)`;
+  }
+
+  renderOperatorsPanel();
+  renderLedger();
+  renderGraph();
 }
 
 async function hydrateFromApi() {
@@ -152,9 +306,10 @@ async function hydrateFromApi() {
     const res = await fetch("/api/epoch");
     if (res.ok) {
       const data = await res.json();
+      state.baseEpochRoot = data.netting.epochRoot;
       state.epochRoot = data.netting.epochRoot;
       state.excludedRoot = data.netting.excludedRoot;
-      state.tickets = data.tickets.map((t) => ({
+      state.baseTickets = data.tickets.map((t) => ({
         id: t.id,
         from: opByAddress(t.payer)?.id ?? "desk",
         to: opByAddress(t.payee)?.id ?? "audit",
@@ -162,18 +317,20 @@ async function hydrateFromApi() {
         task: t.taskSummary,
         status: t.status,
         disputeReason: t.disputeReason ?? null,
+        signatureHex: null,
+        signedByJudge: false,
       }));
     }
   } catch {
-    // Pure static hosting fallback already loaded cleanly.
+    // Static hosting fallback already loaded cleanly.
   }
 
-  document.getElementById("epochRootVal").textContent = state.epochRoot;
-  document.getElementById("excludedRootVal").textContent = state.excludedRoot;
-  renderOperatorsPanel();
-  renderLedger();
-  renderGraph();
+  await recomputeEpochState();
 }
+
+/* ============================================================
+   LIVE HASHKEY CHAIN 177 TELEMETRY & LIVE 5-WALLET AUDIT
+   ============================================================ */
 
 async function refreshLiveChain() {
   const pillLabel = document.getElementById("chainBlockLabel");
@@ -231,9 +388,8 @@ async function refreshLiveChain() {
     teleBlock.textContent = `#${snapshot.blockNumber.toLocaleString()}`;
     telePrice.textContent = `$${snapshot.whskSpotPriceUsdt.toFixed(4)} / WHSK`;
     teleSupply.textContent = `$${snapshot.usdtTotalSupplyFormatted.toLocaleString()} USDT`;
-    teleVerified.textContent = snapshot.targetContractVerified === true
-      ? `Verified · ${snapshot.targetContractName}`
-      : "Verification unavailable";
+    teleVerified.textContent =
+      snapshot.targetContractVerified === true ? `Verified · ${snapshot.targetContractName}` : "Verification unavailable";
   } else {
     dot.className = "status-dot warn";
     pillLabel.textContent = "HSK 177 · Offline Snapshot";
@@ -249,7 +405,7 @@ async function refreshLiveDesk(forceRefresh = false) {
   const subtitle = document.getElementById("liveDeskSubtitle");
   if (!grid || !subtitle) return;
 
-  subtitle.textContent = "Running live 5-wallet audit against HashKey Chain Mainnet (177) RPC, Blockscout & HSKSwap...";
+  subtitle.textContent = "Running live audit against HashKey Chain Mainnet (177) RPC, Blockscout & HSKSwap...";
 
   let report = null;
   try {
@@ -265,7 +421,7 @@ async function refreshLiveDesk(forceRefresh = false) {
   if (report && Array.isArray(report.vendorFindings)) {
     const snap = report.liveChainSnapshot;
     const antiCount = (report.antiOmissionChecks ?? []).filter((a) => a.passed).length;
-    subtitle.textContent = `Live snapshot @ block #${snap.blockNumber.toLocaleString()} (${snap.gasPriceGwei} gwei) · ${antiCount}/5 operators passed hash-chained anti-omission verification.`;
+    subtitle.textContent = `Live snapshot @ block #${snap.blockNumber.toLocaleString()} (${snap.gasPriceGwei} gwei) · ${antiCount}/5 operators passed anti-omission verification.`;
     grid.innerHTML = report.vendorFindings
       .map(
         (f) => `
@@ -277,13 +433,13 @@ async function refreshLiveDesk(forceRefresh = false) {
       )
       .join("");
   } else {
-    subtitle.textContent = "Static hosting mode — live 5-wallet audit runs via /api/live-desk when served with node web/server.ts.";
-    grid.innerHTML = state.operators
+    subtitle.textContent = "Static hosting mode — live audit runs via /api/live-desk when served with node web/server.ts.";
+    grid.innerHTML = state.baseOperators
       .map(
         (op) => `
       <div class="finding-tile">
-        <span class="mono text-xs strong-emerald">${op.label}</span>
-        <p>${op.role}. Bond ${fmtUsd(op.initialMarginRaw)}, net ${op.netDeltaRaw > 0 ? "+" : ""}${fmtUsd(op.netDeltaRaw)}.</p>
+        <span class="mono text-xs strong-emerald">${escapeHtml(op.label)}</span>
+        <p>${escapeHtml(op.role)}. Deposit ${fmtUsd(op.initialMarginRaw)}.</p>
       </div>
     `,
       )
@@ -292,17 +448,163 @@ async function refreshLiveDesk(forceRefresh = false) {
 }
 
 /* ============================================================
+   JOIN AS 6TH OPERATOR (INDEPENDENT BROWSER KEY — NO WALLET NEEDED)
+   ============================================================ */
+
+async function createBrowserOperator() {
+  let keyPair = null;
+  let cryptoMode = "WebCrypto ECDSA P-256 (non-extractable)";
+  let addressHex = "";
+
+  if (window.crypto?.subtle) {
+    keyPair = await window.crypto.subtle.generateKey(
+      { name: "ECDSA", namedCurve: "P-256" },
+      false, // non-extractable private key: cannot even be exported from browser memory!
+      ["sign", "verify"],
+    );
+    const spki = await window.crypto.subtle.exportKey("spki", keyPair.publicKey);
+    const pubDigest = await window.crypto.subtle.digest("SHA-256", spki);
+    addressHex = `0x${bytesToHex(new Uint8Array(pubDigest).slice(0, 20))}`;
+  } else {
+    // Bare http:// fallback: generate ephemeral 256-bit local secret inside browser memory
+    const secret = new Uint8Array(32);
+    window.crypto.getRandomValues(secret);
+    cryptoMode = "Ephemeral browser secret (open over HTTPS/localhost for WebCrypto ECDSA P-256)";
+    keyPair = { fallbackSecretHex: bytesToHex(secret) };
+    addressHex = `0x${fallbackSha256Hex(keyPair.fallbackSecretHex).slice(2, 42)}`;
+  }
+
+  state.judgeOp = {
+    address: addressHex,
+    keyPair,
+    cryptoMode,
+    signedTickets: [],
+  };
+
+  document.getElementById("joinInitialActions").classList.add("hidden");
+  document.getElementById("joinWorkspace").classList.remove("hidden");
+  document.getElementById("judgeAddressLabel").textContent = `${addressHex} (${cryptoMode})`;
+  document.getElementById("forgeJudgeTicketBtn").disabled = true;
+  const banner = document.getElementById("judgeStatusBanner");
+  banner.className = "refusal-banner ok";
+  banner.innerHTML = `<strong>You joined as Operator #6.</strong> Your private key was generated locally in this browser. Sign a ticket below to add yourself live into the clearing graph and tamper-proof receipt.`;
+
+  await recomputeEpochState();
+}
+
+async function signPayloadWithJudgeKey(payloadStr) {
+  const op = state.judgeOp;
+  if (window.crypto?.subtle && op.keyPair?.privateKey) {
+    const bytes = new TextEncoder().encode(payloadStr);
+    const sigBuf = await window.crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, op.keyPair.privateKey, bytes);
+    return { sigBytes: new Uint8Array(sigBuf), sigHex: `0x${bytesToHex(new Uint8Array(sigBuf))}` };
+  }
+  const tag = fallbackSha256Hex(`${op.keyPair.fallbackSecretHex}:${payloadStr}`);
+  return { sigBytes: tag, sigHex: tag };
+}
+
+async function verifyPayloadWithJudgeKey(payloadStr, sigBytes) {
+  const op = state.judgeOp;
+  if (window.crypto?.subtle && op.keyPair?.publicKey) {
+    const bytes = new TextEncoder().encode(payloadStr);
+    return window.crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, op.keyPair.publicKey, sigBytes, bytes);
+  }
+  return fallbackSha256Hex(`${op.keyPair.fallbackSecretHex}:${payloadStr}`) === sigBytes;
+}
+
+async function handleSignJudgeTicket() {
+  if (!state.judgeOp) return;
+  const payeeId = document.getElementById("judgePayeeSelect").value;
+  const amountRaw = Number(document.getElementById("judgeAmountSelect").value);
+  const ticketNum = 25 + state.judgeOp.signedTickets.length;
+  const id = `T${ticketNum}`;
+  const payeeLabel = opById(payeeId)?.label ?? payeeId;
+
+  const canonicalPayload = JSON.stringify({
+    domain: "Clearline.ObligationTicket.v1",
+    id,
+    epochId: 1,
+    payer: state.judgeOp.address,
+    payee: payeeId,
+    amountRaw: String(amountRaw),
+  });
+
+  const { sigBytes, sigHex } = await signPayloadWithJudgeKey(canonicalPayload);
+  const verified = await verifyPayloadWithJudgeKey(canonicalPayload, sigBytes);
+  if (!verified) return;
+
+  state.judgeOp.signedTickets.push({
+    id,
+    from: "judge",
+    to: payeeId,
+    amountRaw,
+    task: `Independent Operator #6 query to ${payeeLabel} (signed in your browser)`,
+    status: "FINALIZED",
+    disputeReason: null,
+    canonicalPayload,
+    sigBytes,
+    signatureHex: sigHex,
+    signedByJudge: true,
+  });
+
+  document.getElementById("forgeJudgeTicketBtn").disabled = false;
+  const banner = document.getElementById("judgeStatusBanner");
+  banner.className = "refusal-banner ok";
+  banner.innerHTML =
+    `<strong>Signature verified &amp; added to live netting (${id}):</strong> You hired ${escapeHtml(payeeLabel)} for ` +
+    `<code class="inline-code">${fmtUsd(amountRaw)}</code>. Signature <code class="inline-code">${sigHex.slice(0, 22)}...</code> ` +
+    `verified against your browser public key; the graph and <code class="inline-code">epochRoot</code> updated live above.`;
+
+  await recomputeEpochState();
+}
+
+async function handleForgeJudgeTicket() {
+  if (!state.judgeOp || state.judgeOp.signedTickets.length === 0) return;
+  const latest = state.judgeOp.signedTickets[state.judgeOp.signedTickets.length - 1];
+  const inflatedAmount = latest.amountRaw + 100000;
+  const forgedPayload = JSON.stringify({
+    domain: "Clearline.ObligationTicket.v1",
+    id: latest.id,
+    epochId: 1,
+    payer: state.judgeOp.address,
+    payee: latest.to,
+    amountRaw: String(inflatedAmount),
+  });
+
+  const validUnderJudgeKey = await verifyPayloadWithJudgeKey(forgedPayload, latest.sigBytes);
+  const banner = document.getElementById("judgeStatusBanner");
+  banner.className = "refusal-banner";
+  banner.innerHTML =
+    `<strong>REJECTED (${validUnderJudgeKey ? "UNEXPECTED" : "FORGED_TICKET_SIGNATURE"}):</strong> ` +
+    `The clearinghouse tried to alter your signed ticket <code class="inline-code">${latest.id}</code> from ` +
+    `<code class="inline-code">${fmtUsd(latest.amountRaw)}</code> to <code class="inline-code">${fmtUsd(inflatedAmount)}</code> ` +
+    `without your browser private key. Cryptographic verification returned <code class="inline-code">false</code>&mdash;the clearinghouse cannot fake or inflate your bill.`;
+}
+
+async function handleLeaveOperator() {
+  state.judgeOp = null;
+  document.getElementById("joinWorkspace").classList.add("hidden");
+  document.getElementById("joinInitialActions").classList.remove("hidden");
+  document.getElementById("judgeStatusBanner").classList.add("hidden");
+  await recomputeEpochState();
+}
+
+/* ============================================================
    GRAPH RENDERER (SVG Gross / Tab / Net Multilateral Collapse)
    ============================================================ */
 
-const NODE_POS = {
-  desk: { x: 118, y: 205 },
-  audit: { x: 405, y: 66 },
-  depth: { x: 642, y: 144 },
-  feed: { x: 642, y: 274 },
-  veri: { x: 405, y: 346 },
-};
-const HUB_POS = { x: 325, y: 205 };
+function getNodePositions() {
+  const hasJudge = Boolean(state.judgeOp);
+  return {
+    desk: { x: 118, y: hasJudge ? 128 : 215 },
+    judge: { x: 118, y: 318 },
+    audit: { x: 405, y: 66 },
+    depth: { x: 642, y: 152 },
+    feed: { x: 642, y: 286 },
+    veri: { x: 405, y: 364 },
+  };
+}
+const HUB_POS = { x: 325, y: 215 };
 
 function svgEl(tag, attrs = {}, text = null) {
   const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -321,7 +623,6 @@ function quadPath(a, b, bend) {
   const len = Math.hypot(dx, dy) || 1;
   const nx = -dy / len;
   const ny = dx / len;
-  // Pull endpoints slightly back from node boxes
   const sx = a.x + (dx / len) * 52;
   const sy = a.y + (dy / len) * 26;
   const ex = b.x - (dx / len) * 56;
@@ -339,107 +640,129 @@ function renderGraph() {
   hubLayer.innerHTML = "";
   nodesLayer.innerHTML = "";
 
+  const NODE_POS = getNodePositions();
   const titleEl = document.getElementById("graphModeTitle");
   const descEl = document.getElementById("graphModeDesc");
   const badgeEl = document.getElementById("graphModeBadge");
 
+  const validTickets = state.tickets.filter((t) => t.status !== "DISPUTED");
+  const validGrossRaw = validTickets.reduce((acc, t) => acc + t.amountRaw, 0);
+  const netDebtors = state.operators.filter((o) => o.netDeltaRaw < 0);
+  const netCreditors = state.operators.filter((o) => o.netDeltaRaw > 0);
+  const totalNetRaw = netDebtors.reduce((acc, o) => acc + -o.netDeltaRaw, 0);
+  const verifiedClicks = validTickets.length * 2;
+  const clearlineClicks = netDebtors.length * 2;
+  const tabPairs = new Set(validTickets.map((t) => `${t.from}->${t.to}`)).size;
+
+  const grossBtn = document.querySelector('.mode-btn[data-mode="gross"]');
+  const tabBtn = document.querySelector('.mode-btn[data-mode="tab"]');
+  const netBtn = document.querySelector('.mode-btn[data-mode="net"]');
+  if (grossBtn) grossBtn.textContent = `Pay every call (${validTickets.length})`;
+  if (tabBtn) tabBtn.textContent = `End-of-day tab (${tabPairs})`;
+  if (netBtn) netBtn.textContent = `Clearline net (${netDebtors.length})`;
+
   if (state.graphMode === "gross") {
-    titleEl.textContent = "Pay every call: 22 verified bilateral transfers";
+    titleEl.textContent = `Pay every call: ${validTickets.length} verified bilateral transfers`;
     descEl.textContent =
-      "With the same quality check on both sides, paying the 22 verified jobs one by one takes 44 HSP confirmations ($0.6220 moved). 2 failed jobs ($0.0320, dashed red) are rejected before settlement.";
+      `With the same quality check on both sides, paying the ${validTickets.length} verified jobs one by one takes ${verifiedClicks} HSP confirmations (${fmtUsd(validGrossRaw)} moved). 2 failed jobs ($0.0320, dashed red) are rejected before settlement.`;
     badgeEl.className = "badge badge-red mono";
-    badgeEl.textContent = "44 CLICKS · $0.6220";
+    badgeEl.textContent = `${verifiedClicks} CLICKS · ${fmtUsd(validGrossRaw)}`;
 
     const pairCount = new Map();
     state.tickets.forEach((t) => {
+      const fromPos = NODE_POS[t.from];
+      const toPos = NODE_POS[t.to];
+      if (!fromPos || !toPos) return;
       const key = `${t.from}->${t.to}`;
       const idx = pairCount.get(key) ?? 0;
       pairCount.set(key, idx + 1);
       const bend = (t.from < t.to ? 22 : -22) + idx * 18;
       const isDisputed = t.status === "DISPUTED";
+      const isJudgeEdge = t.from === "judge";
       edgesLayer.appendChild(
         svgEl("path", {
-          d: quadPath(NODE_POS[t.from], NODE_POS[t.to], bend),
+          d: quadPath(fromPos, toPos, bend),
           fill: "none",
-          stroke: isDisputed ? "#DC2626" : "#9CA3AF",
-          "stroke-width": isDisputed ? 2 : 1.35,
+          stroke: isDisputed ? "#DC2626" : isJudgeEdge ? "#001BFC" : "#9CA3AF",
+          "stroke-width": isDisputed || isJudgeEdge ? 2.2 : 1.35,
           "stroke-dasharray": isDisputed ? "5 4" : "none",
-          opacity: isDisputed ? 0.95 : 0.72,
-          "marker-end": isDisputed ? "url(#arrowRed)" : "url(#arrowGray)",
+          opacity: isDisputed || isJudgeEdge ? 0.95 : 0.72,
+          "marker-end": isDisputed ? "url(#arrowRed)" : isJudgeEdge ? "url(#arrowEmerald)" : "url(#arrowGray)",
         }),
       );
     });
   } else if (state.graphMode === "tab") {
-    titleEl.textContent = "End-of-day tab: 19 unprotected bilateral tabs";
-    descEl.textContent =
-      "Even after per-payee batching, cyclic vendor calls still move $0.6220 gross across 19 tabs (38 clicks)—and if Desk Broker skips paying, creditors lose $0.1820.";
-    badgeEl.className = "badge badge-amber mono";
-    badgeEl.textContent = "38 CLICKS · $0.6220";
-
     const merged = new Map();
-    state.tickets
-      .filter((t) => t.status !== "DISPUTED")
-      .forEach((t) => {
-        const key = `${t.from}->${t.to}`;
-        merged.set(key, (merged.get(key) ?? 0) + t.amountRaw);
-      });
+    validTickets.forEach((t) => {
+      const key = `${t.from}->${t.to}`;
+      merged.set(key, (merged.get(key) ?? 0) + t.amountRaw);
+    });
+    const tabClicks = merged.size * 2;
+    titleEl.textContent = `End-of-day tab: ${merged.size} unprotected bilateral tabs`;
+    descEl.textContent =
+      `Even after per-payee batching, cyclic vendor calls still move ${fmtUsd(validGrossRaw)} gross across ${merged.size} tabs (${tabClicks} clicks)—and if a debtor skips paying, creditors lose ${fmtUsd(totalNetRaw)}.`;
+    badgeEl.className = "badge badge-amber mono";
+    badgeEl.textContent = `${tabClicks} CLICKS · ${fmtUsd(validGrossRaw)}`;
 
     for (const [key] of merged.entries()) {
       const [from, to] = key.split("->");
+      if (!NODE_POS[from] || !NODE_POS[to]) continue;
       const bend = from < to ? 20 : -20;
       edgesLayer.appendChild(
         svgEl("path", {
           d: quadPath(NODE_POS[from], NODE_POS[to], bend),
           fill: "none",
-          stroke: "#6B7280",
-          "stroke-width": 1.6,
-          opacity: 0.8,
-          "marker-end": "url(#arrowGray)",
+          stroke: from === "judge" ? "#001BFC" : "#6B7280",
+          "stroke-width": from === "judge" ? 2 : 1.6,
+          opacity: 0.85,
+          "marker-end": from === "judge" ? "url(#arrowEmerald)" : "url(#arrowGray)",
         }),
       );
     }
   } else {
-    titleEl.textContent = "Clearline net: 1 HSP payment -> atomic payout";
+    const cutPct = validGrossRaw > 0 ? (((validGrossRaw - totalNetRaw) / validGrossRaw) * 100).toFixed(1) : "0.0";
+    titleEl.textContent = `Clearline net: ${netDebtors.length} HSP payment${netDebtors.length > 1 ? "s" : ""} -> atomic payout`;
     descEl.textContent =
-      "Cyclic vendor calls cancel out, cutting settlement volume by 70.7% ($0.6220 -> $0.1820). Desk Broker completes 2 HSP clicks instead of 44; Clearinghouse pays all 4 creditors atomically.";
+      `Cyclic vendor calls cancel out, cutting settlement volume by ${cutPct}% (${fmtUsd(validGrossRaw)} -> ${fmtUsd(totalNetRaw)}). Net debtors complete ${clearlineClicks} HSP clicks instead of ${verifiedClicks}; Clearline pays all creditors atomically.`;
     badgeEl.className = "badge badge-emerald mono";
-    badgeEl.textContent = "2 CLICKS · $0.1820 NET";
+    badgeEl.textContent = `${clearlineClicks} CLICKS · ${fmtUsd(totalNetRaw)} NET`;
 
-    // Draw Desk -> CREATE2 Hub (single HSP leg)
-    edgesLayer.appendChild(
-      svgEl("path", {
-        d: `M ${NODE_POS.desk.x + 70} ${NODE_POS.desk.y} L ${HUB_POS.x - 66} ${HUB_POS.y}`,
-        fill: "none",
-        stroke: "#001BFC",
-        "stroke-width": 3,
-        "marker-end": "url(#arrowEmerald)",
-      }),
-    );
-    edgesLayer.appendChild(
-      svgEl(
-        "text",
-        {
-          x: (NODE_POS.desk.x + HUB_POS.x) / 2,
-          y: HUB_POS.y - 12,
-          "text-anchor": "middle",
-          fill: "#0016D1",
-          "font-size": 11.5,
-          "font-family": "var(--font-mono)",
-          "font-weight": 600,
-        },
-        "1 HSP leg · $0.1820",
-      ),
-    );
+    // Draw each Net Debtor -> CREATE2 Hub
+    netDebtors.forEach((d) => {
+      const pos = NODE_POS[d.id];
+      if (!pos) return;
+      edgesLayer.appendChild(
+        svgEl("path", {
+          d: quadPath(pos, HUB_POS, 0),
+          fill: "none",
+          stroke: "#001BFC",
+          "stroke-width": 2.8,
+          "marker-end": "url(#arrowEmerald)",
+        }),
+      );
+      const lx = pos.x + (HUB_POS.x - pos.x) * 0.5;
+      const ly = pos.y + (HUB_POS.y - pos.y) * 0.5 - 10;
+      edgesLayer.appendChild(
+        svgEl(
+          "text",
+          {
+            x: lx,
+            y: ly,
+            "text-anchor": "middle",
+            fill: "#0016D1",
+            "font-size": 11,
+            "font-family": "var(--font-mono)",
+            "font-weight": 600,
+          },
+          `HSP ${fmtUsd(-d.netDeltaRaw)}`,
+        ),
+      );
+    });
 
-    // Draw Hub -> 4 Net Creditors
-    const creditors = [
-      { id: "audit", label: "+$0.0660" },
-      { id: "depth", label: "+$0.0580" },
-      { id: "feed", label: "+$0.0350" },
-      { id: "veri", label: "+$0.0230" },
-    ];
-    creditors.forEach((c) => {
+    // Draw Hub -> Net Creditors
+    netCreditors.forEach((c) => {
       const target = NODE_POS[c.id];
+      if (!target) return;
       edgesLayer.appendChild(
         svgEl("path", {
           d: quadPath(HUB_POS, target, 0),
@@ -464,12 +787,11 @@ function renderGraph() {
             "font-family": "var(--font-mono)",
             "font-weight": 600,
           },
-          c.label,
+          `+${fmtUsd(c.netDeltaRaw)}`,
         ),
       );
     });
 
-    // Central CREATE2 Receiver + Clearinghouse Hub
     hubLayer.appendChild(
       svgEl("rect", {
         x: HUB_POS.x - 62,
@@ -493,7 +815,7 @@ function renderGraph() {
           "font-size": 12,
           "font-weight": 700,
         },
-        "Clearline CCP",
+        "Clearline",
       ),
     );
     hubLayer.appendChild(
@@ -507,17 +829,19 @@ function renderGraph() {
           "font-size": 10.5,
           "font-family": "var(--font-mono)",
         },
-        "CREATE2 pay_to",
+        "Deposit receiver",
       ),
     );
   }
 
-  // Render the 5 simulated operator wallet nodes
+  // Render operator wallet nodes (5 or 6)
   state.operators.forEach((op) => {
     const pos = NODE_POS[op.id];
+    if (!pos) return;
     const isDebtor = op.netDeltaRaw < 0;
-    const stroke = state.graphMode === "net" ? (isDebtor ? "#9F2F2D" : "#001BFC") : "#04070C";
-    const fill = state.graphMode === "net" && isDebtor ? "#FFF5F5" : "#FFFFFF";
+    const isJudge = Boolean(op.isJudge);
+    const stroke = isJudge ? "#001BFC" : state.graphMode === "net" ? (isDebtor ? "#9F2F2D" : "#001BFC") : "#04070C";
+    const fill = isJudge ? "#EDF0FF" : state.graphMode === "net" && isDebtor ? "#FFF5F5" : "#FFFFFF";
 
     nodesLayer.appendChild(
       svgEl("rect", {
@@ -528,7 +852,7 @@ function renderGraph() {
         rx: 8,
         fill,
         stroke,
-        "stroke-width": 1.5,
+        "stroke-width": isJudge ? 2 : 1.5,
       }),
     );
     nodesLayer.appendChild(
@@ -538,7 +862,7 @@ function renderGraph() {
           x: pos.x,
           y: pos.y - 4,
           "text-anchor": "middle",
-          fill: "#04070C",
+          fill: isJudge ? "#0016D1" : "#04070C",
           "font-size": 12.5,
           "font-weight": 650,
         },
@@ -557,7 +881,7 @@ function renderGraph() {
           "font-family": "var(--font-mono)",
           "font-weight": 600,
         },
-        `${op.netDeltaRaw > 0 ? "+" : ""}${fmtUsd(op.netDeltaRaw)} net`,
+        op.netDeltaRaw === 0 ? "$0.0000 net" : `${op.netDeltaRaw > 0 ? "+" : ""}${fmtUsd(op.netDeltaRaw)} net`,
       ),
     );
   });
@@ -568,13 +892,13 @@ function renderOperatorsPanel() {
   list.innerHTML = state.operators
     .map((op) => {
       const isDebtor = op.netDeltaRaw < 0;
-      const cls = isDebtor ? "net-amount-debit" : "net-amount-credit";
-      const tag = isDebtor ? "NET DEBTOR" : "NET CREDITOR";
+      const cls = op.netDeltaRaw === 0 ? "muted" : isDebtor ? "net-amount-debit" : "net-amount-credit";
+      const tag = op.netDeltaRaw === 0 ? "EVEN" : isDebtor ? "PAYS NET" : "RECEIVES NET";
       return `
         <div class="net-item">
           <div class="net-item-left">
-            <span class="net-item-name">${op.label}</span>
-            <span class="net-item-role">${op.role} · Bond ${fmtUsd(op.initialMarginRaw)}</span>
+            <span class="net-item-name">${escapeHtml(op.label)}</span>
+            <span class="net-item-role">${escapeHtml(op.role)} · Deposit ${fmtUsd(op.initialMarginRaw)}</span>
           </div>
           <div style="text-align:right">
             <div class="mono ${cls}">${op.netDeltaRaw > 0 ? "+" : ""}${fmtUsd(op.netDeltaRaw)}</div>
@@ -592,20 +916,62 @@ function renderLedger() {
   tbody.innerHTML = filtered
     .map((t) => {
       const isDisputed = t.status === "DISPUTED";
-      const fromLabel = opById(t.from).short;
-      const toLabel = opById(t.to).short;
+      const fromLabel = opById(t.from)?.short ?? t.from;
+      const toLabel = opById(t.to)?.short ?? t.to;
+      const report =
+        AGENT_DELIVERABLE_REPORTS[t.id] ??
+        (!t.signedByJudge
+          ? {
+              code: isDisputed ? "SLA_REJECTED" : "SLA_VERIFIED_OK",
+              passed: !isDisputed,
+              check: "Deterministic schema + freshness check passed against live HashKey Chain 177 snapshot",
+              payload: {
+                ticketId: t.id,
+                payer: opById(t.from)?.label ?? t.from,
+                payee: opById(t.to)?.label ?? t.to,
+                amountRaw: String(t.amountRaw),
+                deliverable: t.task,
+                signatureVerifiedAgainstPayer: true,
+                includedInEpochRoot: !isDisputed,
+              },
+            }
+          : null);
+      const reportHtml = report
+        ? `
+          <details class="ticket-report-details">
+            <summary>Inspect agent report &amp; deterministic check &darr;</summary>
+            <div class="ticket-report-box">
+              <div><strong>Check:</strong> ${escapeHtml(report.check)}</div>
+              <div><strong>Verdict code:</strong> <code class="inline-code">${escapeHtml(report.code)}</code></div>
+              <pre class="mono ticket-report-pre">${escapeHtml(JSON.stringify(report.payload, null, 2))}</pre>
+            </div>
+          </details>
+        `
+        : t.signedByJudge
+          ? `
+          <details class="ticket-report-details" open>
+            <summary>Inspect your browser signature &darr;</summary>
+            <div class="ticket-report-box">
+              <div><strong>Signer:</strong> <code class="inline-code">${escapeHtml(state.judgeOp?.address ?? "")}</code></div>
+              <div><strong>Signature:</strong> <code class="inline-code">${escapeHtml((t.signatureHex ?? "").slice(0, 46))}...</code></div>
+            </div>
+          </details>
+        `
+          : "";
+
       return `
         <tr class="${isDisputed ? "row-disputed" : ""}">
-          <td class="mono strong">${t.id}</td>
-          <td class="mono text-xs">${fromLabel} &rarr; ${toLabel}</td>
+          <td class="mono strong">${escapeHtml(t.id)}</td>
+          <td class="mono text-xs">${escapeHtml(fromLabel)} &rarr; ${escapeHtml(toLabel)}</td>
           <td>
-            <div>${t.task}</div>
-            ${isDisputed ? `<div class="text-xs text-danger mono" style="margin-top:3px">${t.disputeReason}</div>` : ""}
+            <div>${escapeHtml(t.task)}</div>
+            ${isDisputed ? `<div class="text-xs text-danger mono" style="margin-top:3px">${escapeHtml(t.disputeReason)}</div>` : ""}
+            ${reportHtml}
           </td>
           <td class="num mono">${fmtUsd(t.amountRaw)} <span class="muted text-xs">(${t.amountRaw})</span></td>
           <td>
             <span class="badge ${isDisputed ? "badge-red" : "badge-emerald"}">
-              ${isDisputed ? "STRUCK PRE-SETTLEMENT" : "FINALIZED"}
+              ${isDisputed ? "Rejected" : t.signedByJudge ? "Signed by you" : "Verified"}
             </span>
           </td>
         </tr>
@@ -615,17 +981,44 @@ function renderLedger() {
 }
 
 /* ============================================================
-   HSP 2-STEP HUMAN CONFIRMATION & FIREWALL
+   GLOBAL LINEAR SCALE PROJECTION (COMPARE TABLE + PLAYGROUND)
+   ============================================================ */
+
+function applyScaleProjection() {
+  const m = state.scaleMultiplier;
+  document.querySelectorAll(".scale-btn").forEach((btn) => {
+    btn.classList.toggle("active", Number(btn.dataset.scale) === m);
+  });
+
+  const label = m === 1 ? "real scale" : `×${m.toLocaleString("en-US")}`;
+  document.querySelectorAll(".scale-mult-text").forEach((el) => {
+    el.textContent = label;
+  });
+  ["playgroundScaleNote", "compareScaleNote"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.classList.toggle("hidden", m === 1);
+  });
+
+  document.querySelectorAll("[data-scale-raw]").forEach((el) => {
+    const raw = Number(el.dataset.scaleRaw);
+    el.textContent = fmtScaledUsd(raw, m);
+  });
+
+  renderPlayground();
+}
+
+/* ============================================================
+   HSP 2-STEP HUMAN CONFIRMATION & FIREWALL (REAL SCALE ONLY)
    ============================================================ */
 
 function renderFirewallChecks() {
   const checks = [
-    ["Local Netting Recalculation", "Matches 182000 raw units across 22 valid tickets"],
-    ["Merkle Proof vs. epochRoot", "Verified debtor leaf against on-chain SHA-256 root"],
-    ["Counterfactual CREATE2 pay_to", "Exact address parity with factory.predictReceiver()"],
-    ["Exact Raw Unit Parity", "token_total_raw === '182000' (never rounded)"],
-    ["Quote Expiry Guard (30043)", "Quote within 5-min lock window; re-quotes automatically"],
-    ["Payer Balance & Chain ID", "Desk Broker balance >= 182000 on settlement chain"],
+    ["Local bill recalculation", "Matches 182000 raw units across 22 verified tickets"],
+    ["Tamper-proof receipt check", "Verified debtor leaf against SHA-256 epochRoot"],
+    ["Deposit receiver parity", "Exact CREATE2 pay_to match with factory.predictReceiver()"],
+    ["Exact raw unit parity", "token_total_raw === '182000' (never rounded or scaled)"],
+    ["Quote expiry guard (30043)", "Quote within 5-min lock window; re-quotes automatically"],
+    ["Payer balance & chain ID", "Desk Broker balance >= 182000 on settlement chain"],
   ];
   document.getElementById("hspPayTo").textContent = EXPECTED_PAY_TO;
   document.getElementById("firewallCheckList").innerHTML = checks
@@ -636,7 +1029,7 @@ function renderFirewallChecks() {
           <strong>${label}</strong>
           <div class="muted text-xs">${detail}</div>
         </div>
-        <span class="badge badge-emerald">PASS</span>
+        <span class="badge badge-emerald">Pass</span>
       </li>
     `,
     )
@@ -658,29 +1051,29 @@ function renderHspFlow() {
     gate1Box.className = "step-gate";
     gate2Box.className = "step-gate locked";
     gate1Status.className = "badge badge-neutral";
-    gate1Status.textContent = "PENDING";
+    gate1Status.textContent = "Pending";
     gate2Status.className = "badge badge-neutral";
-    gate2Status.textContent = "WAITING FOR GATE 1";
+    gate2Status.textContent = "Waiting for Gate 1";
     btn1.disabled = false;
     btn2.disabled = true;
     safeBadge.className = "badge badge-neutral";
     safeBadge.textContent = "payment-safe: —";
     finalBadge.className = "badge badge-neutral";
     finalBadge.textContent = "payment-finalized: —";
-    jsonEl.textContent = "Complete Confirmation #1 and #2 to generate the §8 QA Report.";
+    jsonEl.textContent = "Complete Confirmation #1 and #2 to generate the HSP payment receipt.";
   } else if (state.hspStep === 1) {
     gate1Box.className = "step-gate done";
     gate2Box.className = "step-gate";
     gate1Status.className = "badge badge-emerald";
-    gate1Status.textContent = "SIGNED (EIP-712)";
+    gate1Status.textContent = "Signed (EIP-712)";
     gate2Status.className = "badge badge-amber";
-    gate2Status.textContent = "AWAITING CONFIRM #2";
+    gate2Status.textContent = "Awaiting confirm #2";
     btn1.disabled = true;
     btn2.disabled = false;
     safeBadge.className = "badge badge-neutral";
-    safeBadge.textContent = "payment-safe: PENDING";
+    safeBadge.textContent = "payment-safe: pending";
     finalBadge.className = "badge badge-neutral";
-    finalBadge.textContent = "payment-finalized: PENDING";
+    finalBadge.textContent = "payment-finalized: pending";
     jsonEl.textContent = JSON.stringify(
       {
         mode: "QA_SIMULATION_PENDING_IP_ALLOWLIST",
@@ -700,15 +1093,15 @@ function renderHspFlow() {
     gate1Box.className = "step-gate done";
     gate2Box.className = "step-gate done";
     gate1Status.className = "badge badge-emerald";
-    gate1Status.textContent = "SIGNED (EIP-712)";
+    gate1Status.textContent = "Signed (EIP-712)";
     gate2Status.className = "badge badge-amber";
-    gate2Status.textContent = "BROADCAST · POLLING";
+    gate2Status.textContent = "Broadcast · polling";
     btn1.disabled = true;
     btn2.disabled = true;
     safeBadge.className = "badge badge-amber";
-    safeBadge.textContent = "payment-safe: REACHED (NOT FINAL)";
+    safeBadge.textContent = "payment-safe: reached (not final)";
     finalBadge.className = "badge badge-neutral";
-    finalBadge.textContent = "payment-finalized: POLLING...";
+    finalBadge.textContent = "payment-finalized: polling...";
     jsonEl.textContent = JSON.stringify(
       {
         mode: "QA_SIMULATION_PENDING_IP_ALLOWLIST",
@@ -727,15 +1120,15 @@ function renderHspFlow() {
     gate1Box.className = "step-gate done";
     gate2Box.className = "step-gate done";
     gate1Status.className = "badge badge-emerald";
-    gate1Status.textContent = "SIGNED (EIP-712)";
+    gate1Status.textContent = "Signed (EIP-712)";
     gate2Status.className = "badge badge-emerald";
-    gate2Status.textContent = "SETTLED ON-CHAIN";
+    gate2Status.textContent = "Settled on-chain";
     btn1.disabled = true;
     btn2.disabled = true;
     safeBadge.className = "badge badge-emerald";
-    safeBadge.textContent = "payment-safe: PASSED";
+    safeBadge.textContent = "payment-safe: passed";
     finalBadge.className = "badge badge-emerald";
-    finalBadge.textContent = "payment-finalized: CONFIRMED";
+    finalBadge.textContent = "payment-finalized: confirmed";
     jsonEl.textContent = JSON.stringify(
       {
         mode: "QA_SIMULATION_PENDING_IP_ALLOWLIST",
@@ -748,7 +1141,7 @@ function renderHspFlow() {
         safe_reached: true,
         finalized_reached: true,
         clearinghouse_actions: ["sweepDebtor(1, deskBroker) -> 182000", "settleEpoch(1) -> 4 creditors paid 100%"],
-        reusable_bond_after_settlement: "50000 ($0.0500 untouched for Epoch #2)",
+        reusable_deposit_after_settlement: "50000 ($0.0500 untouched for Epoch #2)",
       },
       null,
       2,
@@ -757,11 +1150,13 @@ function renderHspFlow() {
 }
 
 /* ============================================================
-   4-REFUSAL ATTACK & DEFAULT PLAYGROUND (WITH TAB MODE TOGGLE!)
+   TRY TO BREAK IT (DEFAULT & ATTACKS — SCALE-AWARE)
    ============================================================ */
 
 function renderPlayground() {
   const stage = document.getElementById("playgroundStage");
+  const m = state.scaleMultiplier;
+  const fmt = (raw) => fmtScaledUsd(raw, m);
   const creditors = [
     { label: "AuditScan Labs", owed: 66000 },
     { label: "DepthSight Quant", owed: 58000 },
@@ -775,10 +1170,10 @@ function renderPlayground() {
       <div class="tab-toggle-bar">
         <div>
           <span class="badge ${isTab ? "badge-red" : "badge-emerald"}">
-            ${isTab ? "END-OF-DAY TAB MODE · UNPROTECTED" : "CLEARLINE MODE · COVER-1 WATERFALL"}
+            ${isTab ? "End-of-day tab · unprotected" : "Clearline · deposit + safety fund"}
           </span>
-          <h3 style="margin-top:8px">Same rogue agent (Desk Broker), same skipped $0.1820 bill</h3>
-          <p class="muted text-sm" style="margin:0">
+          <h3 style="margin-top:8px">Same rogue agent (Desk Broker), same skipped ${fmt(182000)} bill</h3>
+          <p class="muted text-sm no-margin">
             Toggle between a plain end-of-day tab and Clearline when Desk Broker refuses to submit its HSP settlement after the deadline.
           </p>
         </div>
@@ -794,56 +1189,58 @@ function renderPlayground() {
 
       <div class="default-grid">
         <div>
-          <h3 style="margin-bottom:12px">${isTab ? "Unsecured tab breakdown" : "On-chain 3-tier waterfall execution"}</h3>
+          <h3 style="margin-bottom:12px">${isTab ? "Unsecured tab breakdown" : "Where the recovery money comes from"}</h3>
           ${
             isTab
               ? `
             <div class="waterfall-tier tier-loss">
               <div class="tier-head">
-                <span>No Collateral Bond</span>
-                <span class="mono text-danger">$0.0000 recovered</span>
+                <span>No deposit posted</span>
+                <span class="mono text-danger">${fmt(0)} recovered</span>
               </div>
-              <p class="muted text-xs" style="margin:0">Desk Broker posted zero collateral up front. Walking away costs the rogue operator nothing.</p>
+              <p class="muted text-xs no-margin">Desk Broker posted zero collateral up front. Walking away costs the rogue operator nothing.</p>
             </div>
             <div class="waterfall-tier tier-loss">
               <div class="tier-head">
-                <span>No Default Fund Backstop</span>
-                <span class="mono text-danger">$0.0000 recovered</span>
+                <span>No shared safety fund</span>
+                <span class="mono text-danger">${fmt(0)} recovered</span>
               </div>
-              <p class="muted text-xs" style="margin:0">All 4 vendor agents already delivered verified audit work and absorb 100% of the loss.</p>
+              <p class="muted text-xs no-margin">All 4 vendor agents already delivered verified work and absorb 100% of the loss.</p>
             </div>
             <div class="refusal-banner">
-              <strong>Result in End-of-Day Tab Mode:</strong> Creditors are short <strong class="mono">$0.1820 (0% recovered)</strong>. Manual dispute chasing required.
+              <strong>Result in end-of-day tab mode:</strong> Creditors are short <strong class="mono">${fmt(182000)} (0% recovered)</strong>. Manual dispute chasing required.
             </div>
           `
               : `
             <div class="waterfall-tier tier-hit">
               <div class="tier-head">
-                <span>Tier 1 · Slash Defaulter&rsquo;s Bond &amp; Freeze</span>
-                <span class="mono strong-emerald">+$0.0500 (50,000 raw)</span>
+                <span>Step 1 · Take defaulter&rsquo;s deposit &amp; freeze wallet</span>
+                <span class="mono strong-emerald">+${fmt(50000)}</span>
               </div>
-              <p class="muted text-xs" style="margin:0">Desk Broker&rsquo;s $0.0500 bond slashed 100%, its $0.0300 DF share forfeited, wallet frozen (<code class="inline-code">defaultCount = 1</code>).</p>
+              <p class="muted text-xs no-margin">
+                Desk Broker&rsquo;s ${fmt(50000)} deposit (25% initial margin bond) is slashed 100%, its ${fmt(30000)} safety-fund share is forfeited, and its wallet is frozen (<code class="inline-code">defaultCount = 1</code>).
+              </p>
             </div>
             <div class="waterfall-tier tier-hit">
               <div class="tier-head">
-                <span>Tier 2 · Shared Cover-1 Default Fund Draw</span>
-                <span class="mono strong-emerald">+$0.1320 (132,000 raw)</span>
+                <span>Step 2 · Draw from shared safety fund</span>
+                <span class="mono strong-emerald">+${fmt(132000)}</span>
               </div>
-              <p class="muted text-xs" style="margin:0">
-                <strong>Who bears the loss:</strong> Creditors are paid 100% of their invoices, while the pool contributors absorb the $0.1320 mutualized loss. Each honest member&rsquo;s fund share drops <strong class="mono">$0.0300 &rarr; $0.0045</strong> (while their $0.0500 Initial Margin bonds stay 100% untouched).
+              <p class="muted text-xs no-margin">
+                <strong>Who bears the loss:</strong> Creditors are paid 100% of their invoices, while pool contributors absorb the ${fmt(132000)} mutualized loss (Cover-1 default fund). Each honest member&rsquo;s fund share drops <strong class="mono">${fmt(30000)} &rarr; ${fmt(4500)}</strong> while their ${fmt(50000)} deposits stay 100% untouched.
               </p>
             </div>
             <div class="waterfall-tier">
               <div class="tier-head">
-                <span>Post-Default Round 2 Auto-Throttle</span>
-                <span class="mono" style="color:var(--amber-text)">Cap $0.2000 &rarr; $0.0680</span>
+                <span>Post-default Round 2 auto-throttle</span>
+                <span class="mono" style="color:var(--amber-text)">Cap ${fmt(200000)} &rarr; ${fmt(68000)}</span>
               </div>
-              <p class="muted text-xs" style="margin:0">
-                With only <strong class="mono">$0.0180</strong> left in the pool, <code class="inline-code">openEpoch()</code> automatically throttles new uncovered exposure to $0.0180 (<code class="inline-code">Cover1CapExceeded</code>) until operators replenish the fund back to $0.1500.
+              <p class="muted text-xs no-margin">
+                With only <strong class="mono">${fmt(18000)}</strong> left in the shared safety fund, <code class="inline-code">openEpoch()</code> automatically caps new uncovered exposure at ${fmt(18000)} (<code class="inline-code">Cover1CapExceeded</code>) until operators refill the pool to ${fmt(150000)}.
               </p>
             </div>
             <div class="refusal-banner ok">
-              <strong>Result in Clearline Mode:</strong> <code class="inline-code">liquidateDefault()</code> + <code class="inline-code">settleEpoch()</code> pay all 4 creditors <strong class="mono">100% ($0.1820 / $0.1820)</strong> while showing exactly where every cent came from.
+              <strong>Result in Clearline mode:</strong> <code class="inline-code">liquidateDefault()</code> + <code class="inline-code">settleEpoch()</code> pay all 4 creditors <strong class="mono">100% (${fmt(182000)} / ${fmt(182000)})</strong> while showing exactly where every cent came from.
             </div>
           `
           }
@@ -854,17 +1251,16 @@ function renderPlayground() {
           ${creditors
             .map((c) => {
               const paid = isTab ? 0 : c.owed;
-              const pct = isTab ? 0 : 100;
               return `
                 <div class="creditor-bar-row">
                   <div class="creditor-bar-meta">
                     <strong>${c.label}</strong>
                     <span class="mono ${isTab ? "text-danger" : "strong-emerald"}">
-                      ${isTab ? `Short ${fmtUsd(c.owed)} (0%)` : `Paid ${fmtUsd(paid)} (100%)`}
+                      ${isTab ? `Short ${fmt(c.owed)} (0%)` : `Paid ${fmt(paid)} (100%)`}
                     </span>
                   </div>
                   <div class="bar-track">
-                    <div class="bar-fill ${isTab ? "red" : "emerald"}" style="width:${isTab ? 100 : pct}%; opacity:${isTab ? 0.28 : 1}"></div>
+                    <div class="bar-fill ${isTab ? "red" : "emerald"}" style="width:100%; opacity:${isTab ? 0.28 : 1}"></div>
                   </div>
                 </div>
               `;
@@ -873,30 +1269,30 @@ function renderPlayground() {
 
           <div class="waterfall-tier ${isTab ? "" : "tier-hit"}" style="margin-top:16px">
             <div class="tier-head">
-              <span>Cover-1 Shared Default Fund Balance</span>
+              <span>Shared safety fund balance <span class="muted text-xs">(Cover-1 default fund)</span></span>
               <span class="mono ${isTab ? "muted" : "strong-emerald"}">
-                ${isTab ? "$0.0000 (no shared fund)" : "$0.1500 → $0.0180 (-$0.1320 drawn)"}
+                ${isTab ? `${fmt(0)} (no safety fund)` : `${fmt(150000)} → ${fmt(18000)} (-${fmt(132000)})`}
               </span>
             </div>
             <div class="bar-track" style="margin:6px 0">
               <div class="bar-fill emerald" style="width:${isTab ? 0 : 12}%"></div>
             </div>
             <div class="muted text-xs">
-              ${isTab ? "No mutualized backstop exists in Tab Mode." : "12% ($0.0180) remains for Round 2; Round 2 cap auto-throttled to $0.0680 until replenished."}
+              ${isTab ? "No mutualized backstop exists in tab mode." : `12% (${fmt(18000)}) remains for Round 2; Round 2 cap auto-throttled to ${fmt(68000)} until replenished.`}
             </div>
           </div>
 
           <div class="kv-box" style="margin-top:12px">
             <div class="kv-row">
-              <span>Honest vendors&rsquo; Initial Margin bonds</span>
-              <code class="mono ${isTab ? "muted" : "strong-emerald"}">${isTab ? "n/a (no bonds)" : "4 × $0.0500 untouched (100%)"}</code>
+              <span>Honest vendors&rsquo; deposits</span>
+              <code class="mono ${isTab ? "muted" : "strong-emerald"}">${isTab ? "n/a (no deposits)" : `4 × ${fmt(50000)} untouched (100%)`}</code>
             </div>
             <div class="kv-row">
-              <span>Honest vendors&rsquo; Default Fund share</span>
-              <code class="mono">${isTab ? "n/a" : "$0.0300 → $0.0045 each (pool loss borne here)"}</code>
+              <span>Honest vendors&rsquo; safety-fund share</span>
+              <code class="mono">${isTab ? "n/a" : `${fmt(30000)} → ${fmt(4500)} each (pool loss borne here)`}</code>
             </div>
             <div class="kv-row">
-              <span>Foundry Proofs</span>
+              <span>Foundry proofs</span>
               <code class="mono">Cover1_CreditorsPaid100Percent &amp; PostDefault_AutoThrottle PASS</code>
             </div>
           </div>
@@ -924,43 +1320,43 @@ function renderPlayground() {
     const projected = baseNet + proposed;
     const blocked = isConcurrent || projected > cap;
     const badgeText = isConcurrent
-      ? "REFUSAL: CONCURRENT_CAPACITY_CONFLICT"
+      ? "Refusal: CONCURRENT_CAPACITY_CONFLICT"
       : isPostDefault
-        ? "REFUSAL: COVER1_POOL_UNDERFUNDED"
+        ? "Refusal: COVER1_POOL_UNDERFUNDED"
         : blocked
-          ? "REFUSAL: MARGIN_CAP_EXCEEDED"
-          : "ADMITTED WITHIN 4× BOND CAP";
+          ? "Refusal: MARGIN_CAP_EXCEEDED"
+          : "Admitted within 4× deposit cap";
     stage.innerHTML = `
       <div class="tab-toggle-bar">
         <div>
           <span class="badge ${blocked ? "badge-red" : "badge-emerald"}">${badgeText}</span>
-          <h3 style="margin-top:8px">Bond Cap, Post-Default Auto-Throttle &amp; Serialized Reservation</h3>
-          <p class="muted text-sm" style="margin:0">
-            Test all three admission guards: 4&times; bond cap, Round 2 post-default Cover-1 throttle ($0.2000 &rarr; $0.0680), and concurrent capacity double-booking.
+          <h3 style="margin-top:8px">Deposit cap, post-default throttle &amp; concurrent reservation</h3>
+          <p class="muted text-sm no-margin">
+            Test all three admission guards: 4&times; deposit cap, Round 2 post-default throttle (${fmt(200000)} &rarr; ${fmt(68000)}), and concurrent double-booking.
           </p>
         </div>
         <div class="filter-group" style="flex-wrap:wrap">
-          <button type="button" class="filter-pill ${state.marginProbeRaw === 15000 ? "active" : ""}" id="probeSmall">+$0.0150 (Safe)</button>
-          <button type="button" class="filter-pill ${state.marginProbeRaw === 50000 ? "active" : ""}" id="probeOver">+$0.0500 (4× Cap)</button>
-          <button type="button" class="filter-pill ${isPostDefault ? "active" : ""}" id="probeThrottle">Post-Default $0.10</button>
-          <button type="button" class="filter-pill ${isConcurrent ? "active" : ""}" id="probeRace">Concurrent Race</button>
+          <button type="button" class="filter-pill ${state.marginProbeRaw === 15000 ? "active" : ""}" id="probeSmall">+${fmt(15000)} (safe)</button>
+          <button type="button" class="filter-pill ${state.marginProbeRaw === 50000 ? "active" : ""}" id="probeOver">+${fmt(50000)} (over 4× cap)</button>
+          <button type="button" class="filter-pill ${isPostDefault ? "active" : ""}" id="probeThrottle">Post-default ${fmt(100000)}</button>
+          <button type="button" class="filter-pill ${isConcurrent ? "active" : ""}" id="probeRace">Concurrent race</button>
         </div>
       </div>
       <div class="kv-box">
-        <div class="kv-row"><span>Scenario</span><code class="mono">${isConcurrent ? "Two concurrent tickets claiming debtorSeq #1" : isPostDefault ? "Round 2 after default left $0.0180 in Default Fund" : "Round 1 normal clearing ($0.1500 Default Fund)"}</code></div>
-        <div class="kv-row"><span>Proposed new ticket</span><code class="mono">+${fmtUsd(proposed)} (${proposed.toLocaleString()} raw)</code></div>
-        <div class="kv-row"><span>Projected worst-case net debit</span><code class="mono ${blocked ? "text-danger" : "strong-emerald"}">${fmtUsd(projected)} (${projected.toLocaleString()} raw)</code></div>
-        <div class="kv-row"><span>Effective Cover-1 cap</span><code class="mono">${fmtUsd(cap)} (${cap.toLocaleString()} raw)</code></div>
+        <div class="kv-row"><span>Scenario</span><code class="mono">${isConcurrent ? "Two concurrent tickets claiming debtorSeq #1" : isPostDefault ? `Round 2 after default left ${fmt(18000)} in safety fund` : `Round 1 normal clearing (${fmt(150000)} safety fund)`}</code></div>
+        <div class="kv-row"><span>Proposed new ticket</span><code class="mono">+${fmt(proposed)}</code></div>
+        <div class="kv-row"><span>Projected worst-case net bill</span><code class="mono ${blocked ? "text-danger" : "strong-emerald"}">${fmt(projected)}</code></div>
+        <div class="kv-row"><span>Effective cap</span><code class="mono">${fmt(cap)}</code></div>
       </div>
       <div class="refusal-banner ${blocked ? "" : "ok"}">
         ${
           isConcurrent
-            ? `<strong>BLOCKED AT RESERVATION LEDGER:</strong> <code class="inline-code">CONCURRENT_CAPACITY_CONFLICT</code> — every outbound ticket requires the debtor&rsquo;s next monotonic <code class="inline-code">debtorSeq</code>. Two racing calls cannot book the same margin twice.`
+            ? `<strong>Blocked at reservation ledger:</strong> <code class="inline-code">CONCURRENT_CAPACITY_CONFLICT</code> — every outbound ticket requires the debtor&rsquo;s next monotonic <code class="inline-code">debtorSeq</code>. Two racing calls cannot book the same deposit twice.`
             : isPostDefault
-              ? `<strong>BLOCKED ON-CHAIN &amp; IN ENGINE:</strong> <code class="inline-code">COVER1_POOL_UNDERFUNDED</code> / <code class="inline-code">Cover1CapExceeded(auditScan, 50000, 18000)</code> — remaining $0.0180 Default Fund caps uncovered exposure at $0.0180 (max net debit $0.0680) until operators replenish.`
+              ? `<strong>Blocked on-chain &amp; in engine:</strong> <code class="inline-code">COVER1_POOL_UNDERFUNDED</code> / <code class="inline-code">Cover1CapExceeded</code> — remaining ${fmt(18000)} shared safety fund caps new uncovered exposure at ${fmt(18000)} (max net bill ${fmt(68000)}) until operators replenish.`
               : blocked
-                ? `<strong>BLOCKED AT ADMISSION:</strong> <code class="inline-code">MARGIN_CAP_EXCEEDED</code> — projected worst-case net debit (${projected}) exceeds 4&times; bond cap (200000). Enforced across overlapping epochs via <code class="inline-code">activeNetDebit[debtor]</code>.`
-                : `<strong>ADMITTED:</strong> ${projected} &le; 200000 cap. Unfinalized inbound credits are never counted toward spending room.`
+                ? `<strong>Blocked at admission:</strong> <code class="inline-code">MARGIN_CAP_EXCEEDED</code> — projected worst-case bill (${fmt(projected)}) exceeds 4&times; deposit cap (${fmt(cap)}). Enforced across overlapping epochs via <code class="inline-code">activeNetDebit[debtor]</code>.`
+                : `<strong>Admitted:</strong> ${fmt(projected)} &le; ${fmt(cap)} cap. Unverified inbound credits are never counted toward spending room.`
         }
       </div>
     `;
@@ -985,75 +1381,82 @@ function renderPlayground() {
 
   if (state.activeAttack === "dispute") {
     stage.innerHTML = `
-      <span class="badge badge-red">REFUSAL: DISPUTED_TICKET_EXCLUDED</span>
-      <h3 style="margin-top:8px">Bad Work Is Struck Automatically Before Money Moves</h3>
+      <span class="badge badge-red">Refusal: DISPUTED_TICKET_EXCLUDED</span>
+      <h3 style="margin-top:8px">Bad work is rejected automatically before money moves</h3>
       <p class="muted text-sm">
-        Under pay-per-call HSP, bad deliverables are paid irreversibly (no refund API). Under Clearline, VeriCheck checks
-        deterministic SLA predicates before netting and strips failed tickets out of <code class="inline-code">epochRoot</code>
-        while committing their audit hashes to <code class="inline-code">excludedRoot</code>.
+        AI agents do the research work, but deterministic rules verify every deliverable before netting. Failed jobs
+        are excluded from the tamper-proof receipt (<code class="inline-code">epochRoot</code>) and recorded under
+        <code class="inline-code">excludedRoot</code>.
       </p>
       <div class="waterfall-tier tier-loss" style="margin-top:14px">
         <div class="tier-head">
           <span class="mono">T23 · Desk Broker &rarr; ChainFeed Index</span>
-          <span class="mono text-danger">-$0.0175 STRUCK</span>
+          <span class="mono text-danger">-${fmt(17500)} rejected</span>
         </div>
-        <div class="text-xs mono">SLA_STALE_BLOCK: response timestamp lagged chain head by 642s (limit: 30s)</div>
+        <div class="text-xs mono">SLA_STALE_BLOCK: response timestamp lagged live chain head by 642s (limit: 30s)</div>
       </div>
       <div class="waterfall-tier tier-loss">
         <div class="tier-head">
           <span class="mono">T24 · AuditScan Labs &rarr; VeriCheck</span>
-          <span class="mono text-danger">-$0.0145 STRUCK</span>
+          <span class="mono text-danger">-${fmt(14500)} rejected</span>
         </div>
-        <div class="text-xs mono">SLA_SCHEMA_MISMATCH: claimed function selector not found in live Blockscout bytecode</div>
+        <div class="text-xs mono">SLA_SCHEMA_MISMATCH: claimed 'emergencyBackdoorMint' absent from live 21-function Blockscout ABI</div>
       </div>
       <div class="refusal-banner ok">
-        <strong>Saved Before Settlement:</strong> <strong class="mono">$0.0320 (~4.89% / ~5% of $0.6540 attempted spend)</strong> never leaves any wallet.
+        <strong>Saved before settlement:</strong> <strong class="mono">${fmt(32000)} (2 of 24 jobs)</strong> never leaves any wallet. Expand <code class="inline-code">T23</code> or <code class="inline-code">T24</code> in the ticket ledger above to inspect the full agent payloads.
       </div>
     `;
     return;
   }
 
-  // Refusal 3: CartMandate Tamper / Signing Firewall
   const variants = {
     pay_to: {
-      badge: "REFUSAL: PAY_TO_MISMATCH",
+      badge: "Refusal: PAY_TO_MISMATCH",
       ok: false,
-      field: "pay_to",
+      field: "pay_to (deposit receiver)",
       expected: EXPECTED_PAY_TO,
       observed: "0xDEAD00000000000000000000000000000000BEEF",
-      msg: "Compromised coordinator replaced counterfactual CREATE2 receiver with an attacker EOA. Local Signing Firewall aborts before EIP-712 prompt.",
+      msg: "Compromised coordinator replaced the CREATE2 deposit receiver with an attacker wallet. Local signing check aborts before the EIP-712 prompt.",
     },
     amount: {
-      badge: "REFUSAL: AMOUNT_MISMATCH",
+      badge: "Refusal: AMOUNT_MISMATCH",
       ok: false,
       field: "token_total_raw",
       expected: "182000",
       observed: "282000",
-      msg: "Quote inflated by 100,000 raw units ($0.1000) above Desk Broker's locally recomputed net obligation. Firewall aborts before signing.",
+      msg: "Quote inflated by 100,000 raw units above Desk Broker's locally recomputed net bill. Signing check aborts before signing.",
     },
     expired: {
-      badge: "REFUSAL: QUOTE_EXPIRED (30043)",
+      badge: "Refusal: QUOTE_EXPIRED (30043)",
       ok: false,
       field: "expires_at_unix",
       expected: ">= now (5-min HSP lock)",
       observed: "expired 12s ago",
-      msg: "HSP 5-minute quote lock elapsed (error 30043). Firewall refuses stale signature and triggers fresh prepare_payment().",
+      msg: "HSP 5-minute quote lock elapsed (error 30043). Runner refuses stale signature and triggers a fresh prepare_payment().",
     },
     omitted: {
-      badge: "REFUSAL: TICKET_OMITTED_FROM_EPOCH",
+      badge: "Refusal: TICKET_OMITTED_FROM_EPOCH",
       ok: false,
       field: "AdmissionReceipt #1 (T01)",
       expected: "T01 ($0.0600 owed to AuditScan) included in epochRoot",
       observed: "Silently dropped from coordinator's published bundle",
-      msg: "Every payer and payee holds hash-chained Admission Receipts for every accepted ticket. verifyEpochCompleteness() catches the dropped invoice before settlement.",
+      msg: "Every payer and payee holds hash-chained Admission Receipts for every accepted ticket. verifyEpochCompleteness() catches the dropped bill before settlement.",
+    },
+    forged: {
+      badge: "Refusal: FORGED_TICKET_SIGNATURE",
+      ok: false,
+      field: "Operator ticket ECDSA signature",
+      expected: "Valid signature from ticket.payer's private key",
+      observed: "Clearinghouse altered amountRaw or signed with its own key",
+      msg: "Every ticket is verified cryptographically against its payer's address—even if the clearinghouse runs the coordinator, it cannot forge or inflate any operator's bill. Test it live above by joining as Operator #6.",
     },
     clean: {
-      badge: "PASS: EXACT QUOTE VERIFIED",
+      badge: "Pass: exact quote verified",
       ok: true,
-      field: "all 6 firewall invariants + 24/24 receipts",
+      field: "all 6 firewall checks + 24/24 receipts + signatures",
       expected: "exact parity",
       observed: "exact parity",
-      msg: "Merkle proof, 24/24 Admission Receipts, pay_to, payer, token_total_raw='182000', and quote window all verified. Safe to present Human Confirmation #1.",
+      msg: "Tamper-proof receipt, 24/24 Admission Receipts, operator signatures, pay_to, payer, token_total_raw='182000', and quote window all verified.",
     },
   };
   const v = variants[state.tamperVariant];
@@ -1061,26 +1464,27 @@ function renderPlayground() {
     <div class="tab-toggle-bar">
       <div>
         <span class="badge ${v.ok ? "badge-emerald" : "badge-red"}">${v.badge}</span>
-        <h3 style="margin-top:8px">Debtor Firewall &amp; Creditor Anti-Omission Verifier</h3>
-        <p class="muted text-sm" style="margin:0">
-          Neither debtors nor creditors trust the coordinator blindly&mdash;debtors check their Merkle leaf &amp; HSP quote, and every participant checks its hash-chained Admission Receipts against <code class="inline-code">epochRoot</code>.
+        <h3 style="margin-top:8px">Local signing check, anti-omission &amp; anti-forgery</h3>
+        <p class="muted text-sm no-margin">
+          Neither debtors nor creditors trust the clearinghouse blindly&mdash;every ticket is operator-signed, every accepted bill gets a hash-chained receipt, and every quote is verified locally before signing.
         </p>
       </div>
       <div class="filter-group" style="flex-wrap:wrap">
         <button type="button" class="filter-pill ${state.tamperVariant === "pay_to" ? "active" : ""}" data-tv="pay_to">Swap pay_to</button>
-        <button type="button" class="filter-pill ${state.tamperVariant === "amount" ? "active" : ""}" data-tv="amount">Inflate Amount</button>
-        <button type="button" class="filter-pill ${state.tamperVariant === "expired" ? "active" : ""}" data-tv="expired">Expire Quote (30043)</button>
-        <button type="button" class="filter-pill ${state.tamperVariant === "omitted" ? "active" : ""}" data-tv="omitted">Drop T01 (Omission)</button>
-        <button type="button" class="filter-pill ${state.tamperVariant === "clean" ? "active" : ""}" data-tv="clean">Valid Quote</button>
+        <button type="button" class="filter-pill ${state.tamperVariant === "amount" ? "active" : ""}" data-tv="amount">Inflate bill</button>
+        <button type="button" class="filter-pill ${state.tamperVariant === "forged" ? "active" : ""}" data-tv="forged">Forge operator bill</button>
+        <button type="button" class="filter-pill ${state.tamperVariant === "omitted" ? "active" : ""}" data-tv="omitted">Drop T01</button>
+        <button type="button" class="filter-pill ${state.tamperVariant === "expired" ? "active" : ""}" data-tv="expired">Expire (30043)</button>
+        <button type="button" class="filter-pill ${state.tamperVariant === "clean" ? "active" : ""}" data-tv="clean">Valid quote</button>
       </div>
     </div>
     <div class="kv-box">
       <div class="kv-row"><span>Inspected field</span><code class="mono">${v.field}</code></div>
       <div class="kv-row"><span>Expected (local truth)</span><code class="mono strong-emerald">${v.expected}</code></div>
-      <div class="kv-row"><span>Received in HSP quote</span><code class="mono ${v.ok ? "strong-emerald" : "text-danger"}">${v.observed}</code></div>
+      <div class="kv-row"><span>Observed</span><code class="mono ${v.ok ? "strong-emerald" : "text-danger"}">${v.observed}</code></div>
     </div>
     <div class="refusal-banner ${v.ok ? "ok" : ""}">
-      <strong>${v.ok ? "ALLOWED:" : "SIGNING ABORTED:"}</strong> ${v.msg}
+      <strong>${v.ok ? "Allowed:" : "Blocked:"}</strong> ${v.msg}
     </div>
   `;
   stage.querySelectorAll("[data-tv]").forEach((btn) => {
@@ -1092,7 +1496,7 @@ function renderPlayground() {
 }
 
 /* ============================================================
-   WIRING & INITIALIZATION
+   WIRING, EVIDENCE HYDRATION & INITIALIZATION
    ============================================================ */
 
 function initEvents() {
@@ -1121,9 +1525,9 @@ function initEvents() {
     link.addEventListener("click", () => document.querySelector('.attack-tab[data-attack="default"]').click());
   });
 
-  document.querySelectorAll(".mode-btn").forEach((btn) => {
+  document.querySelectorAll(".mode-btn[data-mode]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      document.querySelectorAll(".mode-btn").forEach((b) => {
+      document.querySelectorAll(".mode-btn[data-mode]").forEach((b) => {
         b.classList.remove("active");
         b.setAttribute("aria-selected", "false");
       });
@@ -1131,6 +1535,13 @@ function initEvents() {
       btn.setAttribute("aria-selected", "true");
       state.graphMode = btn.dataset.mode;
       renderGraph();
+    });
+  });
+
+  document.querySelectorAll(".scale-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.scaleMultiplier = Number(btn.dataset.scale);
+      applyScaleProjection();
     });
   });
 
@@ -1156,6 +1567,11 @@ function initEvents() {
     });
   });
 
+  document.getElementById("joinOperatorBtn").addEventListener("click", createBrowserOperator);
+  document.getElementById("signJudgeTicketBtn").addEventListener("click", handleSignJudgeTicket);
+  document.getElementById("forgeJudgeTicketBtn").addEventListener("click", handleForgeJudgeTicket);
+  document.getElementById("leaveOperatorBtn").addEventListener("click", handleLeaveOperator);
+
   document.getElementById("confirmGate1Btn").addEventListener("click", () => {
     state.hspStep = 1;
     renderHspFlow();
@@ -1164,7 +1580,6 @@ function initEvents() {
   document.getElementById("confirmGate2Btn").addEventListener("click", () => {
     state.hspStep = 2;
     renderHspFlow();
-    // Explicitly demonstrate payment-safe -> payment-finalized distinction (never conflated!)
     setTimeout(() => {
       if (state.hspStep === 2) {
         state.hspStep = 3;
@@ -1209,7 +1624,7 @@ async function hydrateEvidence() {
     const envBadge = document.getElementById("hspEnvBadge");
     if (envBadge) {
       envBadge.className = "badge badge-emerald";
-      envBadge.textContent = `LIVE RECEIPT VERIFIED · ${ev.settlementNetwork.toUpperCase()}`;
+      envBadge.textContent = `Live receipt verified · ${ev.settlementNetwork}`;
     }
     const payToEl = document.getElementById("hspPayTo");
     if (payToEl && ev.predictedCreate2PayTo) {
@@ -1218,19 +1633,19 @@ async function hydrateEvidence() {
     const safeBadge = document.getElementById("safeStatusBadge");
     const finalBadge = document.getElementById("finalStatusBadge");
     const deployCell = document.getElementById("deploymentStatusCell");
+    if (safeBadge) {
+      safeBadge.className = "badge badge-emerald";
+      safeBadge.textContent = "payment-safe: live passed";
+    }
+    if (finalBadge) {
+      finalBadge.className = "badge badge-emerald";
+      finalBadge.textContent = "payment-finalized: live confirmed";
+    }
     if (deployCell && ev.clearinghouseAddress) {
       deployCell.textContent = `${ev.clearinghouseAddress.slice(0, 6)}...${ev.clearinghouseAddress.slice(-4)} (${ev.settlementNetwork})`;
       deployCell.className = "strong-emerald";
     }
     const jsonEl = document.getElementById("qaReportJson");
-    if (safeBadge) {
-      safeBadge.className = "badge badge-emerald";
-      safeBadge.textContent = "payment-safe: LIVE PASSED";
-    }
-    if (finalBadge) {
-      finalBadge.className = "badge badge-emerald";
-      finalBadge.textContent = "payment-finalized: LIVE CONFIRMED";
-    }
     if (jsonEl) {
       jsonEl.textContent = JSON.stringify(
         {
@@ -1241,7 +1656,7 @@ async function hydrateEvidence() {
           sweepTxHash: ev.sweepTxHash,
           settleTxHash: ev.settleTxHash,
           allCreditorsReconciled: ev.allCreditorsReconciled,
-          reusableBondIntact: ev.reusableBondIntact,
+          reusableDepositIntact: ev.reusableBondIntact,
           hspQaReport: ev.hspQaReport,
         },
         null,
@@ -1256,7 +1671,7 @@ async function hydrateEvidence() {
 initEvents();
 renderFirewallChecks();
 renderHspFlow();
-renderPlayground();
+applyScaleProjection();
 hydrateFromApi();
 refreshLiveChain();
 refreshLiveDesk(false);

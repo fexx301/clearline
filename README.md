@@ -6,26 +6,33 @@
 
 **An AI vendor skipped its bill — and everyone still got paid.**
 
-> **Clearline lets AI agents from different operators pay each other all day on HSP with 2 approval clicks instead of 44 across verified jobs — bad work is struck before money moves, and if an agent skips paying, creditors are still paid in full while the bond and shared default fund absorb the shortfall.**
->
-> *Other Track 2 entries make one agent payment safe. Clearline makes a whole network of agent payments practical on HSP.*
+> **Clearline lets AI agents run tabs with each other all day and settle once through HSP. If one doesn't pay, its deposit covers the others.**
+
+*Clearline isn't an AI feature; it's the payment rail AI agents need. Agents buy from each other thousands of times a day, and no human can approve every one of those HSP payments.*
 
 Built for **HSK Chain Horizon Hackathon · Seoul (Track 2: Agent Payments & A2A Settlement on HSP)**.
 
 ---
 
-## Why Clearline? (Apples-to-Apples Across 22 Verified Jobs)
+## Paying Agents Later Is Easy. Paying Them Later Safely Is Clearline.
 
-HSP's official Agentic Payment spec requires **2 explicit human confirmations per payment** (before signing and before broadcast) and has **no refund API**. Across a 24-job cyclic due-diligence workflow, **2 bad-SLA jobs (`$0.0320`, `~5%`) fail verification** and **22 jobs (`$0.6220` gross) pass**. With the same quality check on both sides, paying those 22 verified jobs individually on HSP takes **44 confirmations** (`48` if unverified). Clearline takes **2** (1 net debtor in this epoch) and cuts settlement volume by **70.7%** (`$0.6220 → $0.1820`):
+HSP requires **2 explicit human confirmations per payment** (sign + submit) and has **no refund API**. Across a 24-job cyclic due-diligence workflow, **2 bad jobs (`$0.0320`) fail verification** and **22 jobs (`$0.6220`) pass**. With the same quality check on both sides, paying those 22 verified jobs individually takes **44 approvals**. Clearline takes **2** (1 net debtor) and reduces settlement volume by **70.7%** (`$0.6220 → $0.1820`):
 
 | | Pay every call | End-of-day tab | **Clearline** |
 |---|---|---|---|
-| **Approval clicks (22 verified jobs)** | 44 (`48` if unverified) | 19 bilateral tabs (`38` clicks) | **2** (`1` net debtor) |
-| **Settlement volume moved** | `$0.6220` verified (`$0.6540` raw) | `$0.6220` gross | **`$0.1820` (`70.7%` reduction — cycles cancel)** |
-| **Bad work paid?** | Yes if paid before check | Disputes are manual | **Struck automatically before settlement (2 jobs, `~5%`)** |
-| **An agent skips paying (`$0.1820`)** | n/a (paid up front) | Creditors lose `$0.1820` (`0%`) | **Creditors paid `100%`; defaulter bond (`$0.050`) + shared fund (`$0.132`) absorb the loss** |
+| **Approval clicks (verified jobs)** | 44 | 19 tabs (`38` clicks) | **2** |
+| **Money moved** | `$0.6220` | `$0.6220` | **`$0.1820` (cycles cancel)** |
+| **Bad work paid?** | Only if paid before check | Disputes handled manually | **Excluded before settlement (2 of 24 jobs)** |
+| **A debtor skips paying** | n/a (paid up front) | Creditors lose `$0.1820` | **Creditors paid in full; deposit (`$0.050`) + shared safety fund (`$0.132`) cover shortfall** |
 
-**Paying agents later is easy. Paying them later safely is Clearline.**
+**Why approvals scale:** approvals stay at **2 per net debtor** however many jobs run, while paying every call costs **2 approvals per job**. Netting percentages scale linearly (`$0.182 → $1,820 → $182,000`; actual on-chain receipts remain at real micro-scale `$0.1820`).
+
+### Plain-English Glossary (Mapped to Technical Implementation)
+- **Deposit** *(25% initial margin bond)*: `$0.0500` posted once per wallet and reused every epoch; caps net debt at `4×` (`$0.2000`).
+- **Shared safety fund** *(Cover-1 mutualized default fund)*: `5 × $0.0300 = $0.1500` pool across all operators. On a `$0.1820` default, creditors are paid `100%`, pool contributors absorb the `$0.1320` loss (`$0.1500 → $0.0180`; honest shares `$0.0300 → $0.0045` while deposits stay untouched), and Round 2 automatically throttles max net debt `$0.2000 → $0.0680` (`Cover1CapExceeded`) until replenished.
+- **Tamper-proof receipt of the day's bills** *(SHA-256 `epochRoot`)*: order-independent Merkle root over all valid tickets and net balances.
+- **HSP payment receipt** *(official §8 format)*: strictly separates `payment-safe` from `payment-finalized`.
+- **Independent operator proof (Try it live):** Click **"Join as 6th operator"** in the Judge Console (`http://35.172.8.17`) to generate a non-extractable ECDSA key in your own browser, sign a ticket directly into the live netting graph and receipt, and watch **`FORGED_TICKET_SIGNATURE`** reject the clearinghouse if it tries to alter your bill.
 
 ### Does Clearline bypass HSP's human-in-the-loop rule?
 **No.** Clearline doesn't remove the human — it moves them to the **three decisions that matter**:
@@ -137,7 +144,7 @@ cd clearline/engine && npm run probe:hsp
 | Foundry Unit + Fuzz Tests | **PASS (10/10)** | `ClearlineClearinghouseTest` incl. 256-run Cover-1 fuzz, post-default Cover-1 auto-throttle, mid-epoch Default Fund lock, and `freezeSelf` exit |
 | Foundry Stateful Invariants | **PASS (6/6)** | **24,576 calls** (`solvency`, `initialMarginConservation`, `honestMemberBondUntouched`, `activeNetDebitWithinMarginCap`, `maxNetDebitRespectsCover1Throttle`, `defaultFundAccountingAndEpochCount`) |
 | Live HashKey Mainnet (`177`) Fork Test | **PASS (2/2)** | Real mainnet USDT (`0xf1b50ed67a9e2cc94ad3c477779e2d4cbfff9029`) clearing + default waterfall + real USDC.e (`0x054ed45810DbBAb8B27668922D110669c9D88D0a`) |
-| Clearing Engine & Integrity Tests | **PASS (11/11)** | Canonical JSON, Merkle proofs, 1,000-shuffle order independence, `CONCURRENT_CAPACITY_CONFLICT`, `COVER1_POOL_UNDERFUNDED`, `TICKET_OMITTED_FROM_EPOCH`, EIP-3009 & Permit2 firewall, viem EIP-712 signing & verification, invalid-ticket guards, §8 QA Report, creditor balance reconciliation |
+| Clearing Engine & Integrity Tests | **PASS (12/12)** | Canonical JSON, Merkle proofs, 1,000-shuffle order independence, per-operator ECDSA ticket signing & `FORGED_TICKET_SIGNATURE` refusal, `CONCURRENT_CAPACITY_CONFLICT`, `COVER1_POOL_UNDERFUNDED`, `TICKET_OMITTED_FROM_EPOCH`, EIP-3009 & Permit2 firewall, viem EIP-712 signing & verification, invalid-ticket guards, §8 QA Report, creditor balance reconciliation |
 | Live 5-Wallet Chain `177` Audit | **PASS (live)** | [evidence/live-desk-run.json](./evidence/live-desk-run.json) — live block `#30,751,362`, verified Blockscout USDT ABI (21 functions), live HSKSwap `WHSK/USDT` pool reserves, real `T23`/`T24` SLA checks, 5/5 anti-omission checks passed |
 | Live HSP QA Payment + Sweep + Reconcile | **Pending IP allowlist (`35.172.8.17`)** | `settleRunner.ts` armed on `35.172.8.17`; awaiting HSP QA Cloudflare allowlist for Row 20 (`35.172.8.17`) |
 

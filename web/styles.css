@@ -353,6 +353,161 @@ h3 {
   gap: 12px;
 }
 
+.metrics-three {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.hero-diagram {
+  margin-bottom: 12px;
+}
+
+.hero-diagram-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.block-sub {
+  display: block;
+  font-weight: 400;
+}
+
+.decision-list-spaced {
+  margin-top: 12px;
+}
+
+.scaling-callout {
+  margin: 14px 0 0;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-size: 13.5px;
+  color: var(--ink-secondary);
+}
+
+.scaling-callout strong {
+  color: var(--ink);
+}
+
+.scale-control-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.scale-projection-note {
+  margin: -14px 0 18px;
+  padding: 9px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--amber-bg);
+  color: var(--amber-text);
+  font-size: 12.5px;
+}
+
+/* JOIN AS 6TH OPERATOR */
+.join-operator-card {
+  margin-bottom: 16px;
+  border-color: #cdd6ff;
+  background: #fafbff;
+}
+
+.join-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.join-workspace {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.join-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.join-key-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.join-form {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.join-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.select-input {
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 13px;
+}
+
+/* EXPANDABLE AGENT REPORT IN LEDGER */
+.ticket-report-details {
+  margin-top: 6px;
+}
+
+.ticket-report-details summary {
+  cursor: pointer;
+  color: var(--accent-text);
+  font-size: 12px;
+  font-weight: 550;
+  list-style: none;
+}
+
+.ticket-report-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.ticket-report-box {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ticket-report-pre {
+  margin: 0;
+  padding: 8px;
+  border-radius: 4px;
+  background: var(--surface);
+  font-size: 11.5px;
+  line-height: 1.45;
+  overflow-x: auto;
+  white-space: pre-wrap;
+}
+
 .metric-cell {
   background: #ffffff;
   border: 1px solid var(--border);
@@ -1229,6 +1384,9 @@ h3 {
 @media (max-width: 600px) {
   .container {
     padding: 0 16px;
+  }
+  .metrics-three {
+    grid-template-columns: 1fr;
   }
   .topbar .brand .badge,
   .topbar-actions {
