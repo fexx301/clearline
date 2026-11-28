@@ -130,10 +130,10 @@ cd clearline/engine && npm run probe:hsp
 
 | Check | Status | Details |
 |---|---|---|
-| Foundry Unit + Fuzz Tests | **PASS (9/9)** | `ClearlineClearinghouseTest` incl. 256-run Cover-1 fuzz + `test_postDefault_Cover1AutoThrottle_And_Replenishment` |
-| Foundry Stateful Invariants | **PASS (5/5)** | **20,480 calls** (`solvency`, `initialMarginConservation`, `honestMemberBondUntouched`, `activeNetDebitWithinMarginCap`, `maxNetDebitRespectsCover1Throttle`) |
+| Foundry Unit + Fuzz Tests | **PASS (10/10)** | `ClearlineClearinghouseTest` incl. 256-run Cover-1 fuzz, post-default Cover-1 auto-throttle, mid-epoch Default Fund lock, and `freezeSelf` exit |
+| Foundry Stateful Invariants | **PASS (6/6)** | **24,576 calls** (`solvency`, `initialMarginConservation`, `honestMemberBondUntouched`, `activeNetDebitWithinMarginCap`, `maxNetDebitRespectsCover1Throttle`, `defaultFundAccountingAndEpochCount`) |
 | Live HashKey Mainnet (`177`) Fork Test | **PASS (2/2)** | Real mainnet USDT (`0xf1b50ed67a9e2cc94ad3c477779e2d4cbfff9029`) clearing + default waterfall + real USDC.e (`0x054ed45810DbBAb8B27668922D110669c9D88D0a`) |
-| Clearing Engine & Integrity Tests | **PASS (8/8)** | Canonical JSON, Merkle proofs, 1,000-shuffle order independence, `CONCURRENT_CAPACITY_CONFLICT`, `COVER1_POOL_UNDERFUNDED`, `TICKET_OMITTED_FROM_EPOCH`, firewall, §8 QA Report, and exact 1:1 creditor balance reconciliation |
+| Clearing Engine & Integrity Tests | **PASS (11/11)** | Canonical JSON, Merkle proofs, 1,000-shuffle order independence, `CONCURRENT_CAPACITY_CONFLICT`, `COVER1_POOL_UNDERFUNDED`, `TICKET_OMITTED_FROM_EPOCH`, EIP-3009 & Permit2 firewall, viem EIP-712 signing & verification, invalid-ticket guards, §8 QA Report, creditor balance reconciliation |
 | Live 5-Wallet Chain `177` Audit | **PASS (live)** | [evidence/live-desk-run.json](./evidence/live-desk-run.json) — live block `#30,751,362`, verified Blockscout USDT ABI (21 functions), live HSKSwap `WHSK/USDT` pool reserves, real `T23`/`T24` SLA checks, 5/5 anti-omission checks passed |
 | Live HSP QA Payment + Sweep + Reconcile | **Pending IP allowlist (`35.172.8.17`)** | `settleRunner.ts` armed on `35.172.8.17`; awaiting HSP QA Cloudflare allowlist for Row 20 (`35.172.8.17`) |
 

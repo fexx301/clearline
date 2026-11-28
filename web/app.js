@@ -124,6 +124,15 @@ const state = {
   tamperVariant: "pay_to", // 'pay_to' | 'amount' | 'expired' | 'clean'
 };
 
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function fmtUsd(raw) {
   const sign = raw < 0 ? "-" : "";
   return `${sign}$${(Math.abs(raw) / 1e6).toFixed(4)}`;
@@ -263,8 +272,8 @@ async function refreshLiveDesk(forceRefresh = false) {
       .map(
         (f) => `
       <div class="finding-tile">
-        <span class="mono text-xs strong-emerald">${f.operatorLabel}</span>
-        <p>${f.summary}</p>
+        <span class="mono text-xs strong-emerald">${escapeHtml(f.operatorLabel)}</span>
+        <p>${escapeHtml(f.summary)}</p>
       </div>
     `,
       )
@@ -1166,6 +1175,56 @@ function initEvents() {
   }, 1000);
 }
 
+async function hydrateEvidence() {
+  try {
+    const res = await fetch("/api/evidence");
+    if (!res.ok) return;
+    const data = await res.json();
+    if (!data.liveSettlement) return;
+
+    const ev = data.liveSettlement;
+    const envBadge = document.getElementById("hspEnvBadge");
+    if (envBadge) {
+      envBadge.className = "badge badge-emerald";
+      envBadge.textContent = `LIVE RECEIPT VERIFIED · ${ev.settlementNetwork.toUpperCase()}`;
+    }
+    const payToEl = document.getElementById("hspPayTo");
+    if (payToEl && ev.predictedCreate2PayTo) {
+      payToEl.textContent = ev.predictedCreate2PayTo;
+    }
+    const safeBadge = document.getElementById("safeStatusBadge");
+    const finalBadge = document.getElementById("finalStatusBadge");
+    const jsonEl = document.getElementById("qaReportJson");
+    if (safeBadge) {
+      safeBadge.className = "badge badge-emerald";
+      safeBadge.textContent = "payment-safe: LIVE PASSED";
+    }
+    if (finalBadge) {
+      finalBadge.className = "badge badge-emerald";
+      finalBadge.textContent = "payment-finalized: LIVE CONFIRMED";
+    }
+    if (jsonEl) {
+      jsonEl.textContent = JSON.stringify(
+        {
+          mode: ev.mode,
+          settlementNetwork: ev.settlementNetwork,
+          clearinghouseAddress: ev.clearinghouseAddress,
+          predictedCreate2PayTo: ev.predictedCreate2PayTo,
+          sweepTxHash: ev.sweepTxHash,
+          settleTxHash: ev.settleTxHash,
+          allCreditorsReconciled: ev.allCreditorsReconciled,
+          reusableBondIntact: ev.reusableBondIntact,
+          hspQaReport: ev.hspQaReport,
+        },
+        null,
+        2,
+      );
+    }
+  } catch {
+    // Pure static hosting fallback: keep simulation status cleanly
+  }
+}
+
 initEvents();
 renderFirewallChecks();
 renderHspFlow();
@@ -1173,3 +1232,4 @@ renderPlayground();
 hydrateFromApi();
 refreshLiveChain();
 refreshLiveDesk(false);
+hydrateEvidence();

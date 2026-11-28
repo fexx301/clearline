@@ -544,23 +544,23 @@
 
           <div class="evidence-grid">
             <article class="card">
-              <span class="badge badge-emerald">16 / 16 FOUNDRY PASS</span>
+              <span class="badge badge-emerald">18 / 18 FOUNDRY PASS</span>
               <h3>Smart Contracts &amp; Invariants</h3>
               <ul class="evidence-list">
-                <li><strong>Unit &amp; Fuzz:</strong> 9 tests (256-run Cover-1 fuzz, CREATE2 sweep, reusable bond, post-default Cover-1 auto-throttle &amp; replenishment, Tier 3 pro-rata wipeout isolation).</li>
-                <li><strong>Stateful Invariants:</strong> 5 invariants &times; 4,096 random calls each (20,480 calls): solvency, margin conservation, honest bond untouched, active debit &le; 4&times; bond, Cover-1 auto-throttle.</li>
+                <li><strong>Unit &amp; Fuzz:</strong> 10 tests (256-run Cover-1 fuzz, CREATE2 sweep, reusable bond, post-default Cover-1 auto-throttle, mid-epoch Default Fund lock, Tier 3 pro-rata wipeout isolation).</li>
+                <li><strong>Stateful Invariants:</strong> 6 invariants &times; 4,096 random calls each (24,576 calls): solvency, margin conservation, honest bond untouched, active debit &le; 4&times; bond, Cover-1 auto-throttle, zero stranded DF tokens.</li>
                 <li><strong>Live HSK Chain 177 Fork:</strong> 2/2 passed against real mainnet USDT (<code class="inline-code">0xf1b5...</code>) &amp; USDC.e (<code class="inline-code">0x054e...</code>).</li>
               </ul>
               <code class="cmd-line mono">forge test --root contracts -vv</code>
             </article>
 
             <article class="card">
-              <span class="badge badge-emerald">8 / 8 ENGINE PASS</span>
+              <span class="badge badge-emerald">11 / 11 ENGINE PASS</span>
               <h3>Clearing Engine &amp; 8-Tool HSP Client</h3>
               <ul class="evidence-list">
                 <li><strong>Order Independence &amp; Anti-Omission:</strong> 1,000 random shuffles produce identical <code class="inline-code">epochRoot</code>; hash-chained Admission Receipts let creditors &amp; debtors catch dropped tickets (<code class="inline-code">TICKET_OMITTED_FROM_EPOCH</code>).</li>
-                <li><strong>Serialized Reservations &amp; Auto-Throttle:</strong> Monotonic <code class="inline-code">debtorSeq</code> blocks concurrent double-booking (<code class="inline-code">CONCURRENT_CAPACITY_CONFLICT</code>) and post-default Cover-1 depletion (<code class="inline-code">COVER1_POOL_UNDERFUNDED</code>).</li>
-                <li><strong>HSP Compliance:</strong> Strict 8-tool Streamable HTTP client, raw unit parity, <code class="inline-code">30043</code> re-quote, distinct <code class="inline-code">payment-safe</code> vs. <code class="inline-code">payment-finalized</code>.</li>
+                <li><strong>Serialized Reservations &amp; Auto-Throttle:</strong> Monotonic <code class="inline-code">debtorSeq</code> blocks concurrent double-booking (<code class="inline-code">CONCURRENT_CAPACITY_CONFLICT</code>), invalid tickets, and post-default depletion (<code class="inline-code">COVER1_POOL_UNDERFUNDED</code>).</li>
+                <li><strong>HSP EIP-3009 &amp; Permit2 Compliance:</strong> Strict 8-tool MCP handshake, viem EIP-712 signing &amp; self-verification, Permit2/EIP-3009 firewall, <code class="inline-code">30043</code> re-quote loop, creditor reconciliation.</li>
               </ul>
               <code class="cmd-line mono">cd engine &amp;&amp; npm test</code>
             </article>
