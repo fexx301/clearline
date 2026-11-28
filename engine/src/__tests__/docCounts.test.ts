@@ -30,8 +30,8 @@ test("doc counts across README, AGENTS, and web/index.html match actual tests an
   const foundryForkTests = countMatches(forkContractSrc, /^\s*function\s+test[A-Za-z0-9_]*\s*\(/gm);
   const foundryOfflineTotal = foundryUnitFuzzTests + foundryInvariants;
 
-  assert.equal(protocolEngineTests, 13, "Expected 13 protocol tests in clearline.test.ts");
-  assert.equal(totalEngineTests, 15, "Expected 15 total engine tests (13 protocol + 2 doc guards)");
+  assert.equal(protocolEngineTests, 15, "Expected 15 protocol tests in clearline.test.ts");
+  assert.equal(totalEngineTests, 17, "Expected 17 total engine tests (15 protocol + 2 doc guards)");
   assert.equal(foundryUnitFuzzTests, 17, "Expected 17 unit/fuzz tests in ClearlineClearinghouse.t.sol");
   assert.equal(foundryInvariants, 6, "Expected 6 invariants in ClearlineInvariant.t.sol");
   assert.equal(foundryForkTests, 2, "Expected 2 fork tests in ClearlineMainnetFork.t.sol");

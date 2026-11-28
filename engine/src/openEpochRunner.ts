@@ -101,6 +101,9 @@ export async function setupMembersAndOpenEpoch(cfg: OpenEpochConfig): Promise<Op
   const fundShareRaw = cfg.fundShareRaw ?? 30_000n;
   const publicClient = createPublicClient({ transport: http(cfg.rpcUrl) });
   const chainId = await publicClient.getChainId();
+  if (cfg.assumeYes && chainId !== 31337) {
+    throw new Error(`ASSUME_YES is only allowed on a local test chain (31337), not chain ${chainId}`);
+  }
 
   const coordinator = privateKeyToAccount(cfg.coordinatorKey);
   const onChainCoordinator = (await publicClient.readContract({

@@ -143,7 +143,8 @@ async function runOpenEpochCli() {
     assumeYes: process.env.ASSUME_YES === "1",
   });
   // Public record only (addresses, amounts, tx hashes); never keys.
-  const dir = new URL("../../evidence/epochs/", import.meta.url);
+  // Local test chains never write into the published evidence folder.
+  const dir = new URL(result.chainId === 31337 ? "../../.clearline-state/local/epochs/" : "../../evidence/epochs/", import.meta.url);
   mkdirSync(dir, { recursive: true });
   const file = new URL(`chain${result.chainId}-epoch${result.epochId}.json`, dir);
   writeFileSync(file, JSON.stringify(result, null, 2) + "\n");
@@ -182,9 +183,21 @@ async function runHspSettleCli() {
     executorPrivateKey: process.env.EXECUTOR_PRIVATE_KEY as `0x${string}` | undefined,
     usdValue: process.env.USD_VALUE ?? "0.182",
     expectedCreditors: epoch.netting.creditors,
-    skipEpochFixtureCheck: process.env.SKIP_FIXTURE_CHECK === "1",
+    expectedPermit2Spender: process.env.HSP_PERMIT2_SPENDER as HexAddress | undefined,
+    minSecondsBeforeDeadline: process.env.MIN_SECONDS_BEFORE_DEADLINE ? Number(process.env.MIN_SECONDS_BEFORE_DEADLINE) : undefined,
   });
-  console.log("LIVE HSP SETTLEMENT + CREDITOR RECONCILIATION COMPLETE:", JSON.stringify(evidence, null, 2));
+  console.log(JSON.stringify(evidence, null, 2));
+  const problems: string[] = [];
+  if (!evidence.allCreditorsReconciled) problems.push("creditor reconciliation failed");
+  if (evidence.attributionReported !== "true" && evidence.attributionReported !== "not-queried") {
+    problems.push(`HSP attribution_verified is ${evidence.attributionReported}`);
+  }
+  if (problems.length > 0) {
+    console.error(`LIVE SETTLEMENT INCOMPLETE: ${problems.join("; ")}`);
+    process.exitCode = 1;
+  } else {
+    console.log(`SETTLEMENT + CREDITOR RECONCILIATION COMPLETE (${evidence.mode})`);
+  }
 }
 
 const cmd = process.argv[2] ?? "demo-epoch";

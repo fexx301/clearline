@@ -11,6 +11,46 @@ import type {
 } from "./types.ts";
 
 export const CANONICAL_PERMIT2 = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
+/** HSP's production relayer on HashKey Chain 177; the expected Permit2 spender unless overridden. */
+export const HSP_PROD_RELAYER = "0x1aaA5E4371aAdf96bEfb5bd2Af4d896FD16915Ea";
+
+/** The only EIP-712 schemas the debtor will sign. A reply with any other `types` is refused. */
+export const CANONICAL_EIP712_TYPES: Record<
+  "TransferWithAuthorization" | "PermitTransferFrom",
+  Record<string, Array<{ name: string; type: string }>>
+> = {
+  TransferWithAuthorization: {
+    TransferWithAuthorization: [
+      { name: "from", type: "address" },
+      { name: "to", type: "address" },
+      { name: "value", type: "uint256" },
+      { name: "validAfter", type: "uint256" },
+      { name: "validBefore", type: "uint256" },
+      { name: "nonce", type: "bytes32" },
+    ],
+  },
+  PermitTransferFrom: {
+    TokenPermissions: [
+      { name: "token", type: "address" },
+      { name: "amount", type: "uint256" },
+    ],
+    PermitTransferFrom: [
+      { name: "permitted", type: "TokenPermissions" },
+      { name: "spender", type: "address" },
+      { name: "nonce", type: "uint256" },
+      { name: "deadline", type: "uint256" },
+    ],
+  },
+};
+
+function typesMatchCanonical(
+  primaryType: keyof typeof CANONICAL_EIP712_TYPES,
+  types: Record<string, Array<{ name: string; type: string }>> | undefined,
+): boolean {
+  if (!types) return true; // signer falls back to the canonical schema
+  const { EIP712Domain: _domain, ...rest } = types;
+  return JSON.stringify(rest) === JSON.stringify(CANONICAL_EIP712_TYPES[primaryType]);
+}
 
 export interface FirewallExpectation {
   epochId: number;
@@ -21,6 +61,12 @@ export interface FirewallExpectation {
   expectedProtocol: "eip3009" | "permit2";
   /** Optional override for Permit2 verifyingContract (defaults to Canonical Permit2) */
   expectedPermit2Address?: HexAddress;
+  /**
+   * Permit2 only: the one spender allowed to pull the funds (defaults to HSP's production relayer).
+   * Permit2's signed message does not include the recipient; the spender picks it when executing,
+   * so pinning the spender is what stops a valid signature from paying anyone else.
+   */
+  expectedPermit2Spender?: HexAddress;
   /** Maximum FX/fee tolerance above exact net debit (e.g. 50 bps = 0.5% for HSP usd_amount_rate) */
   maxRateToleranceBps: number;
   /** Payer wallet's verified balance of expectedTokenAddress in raw units */
@@ -136,6 +182,14 @@ export function verifyBeforeHspSigning(
     };
   }
 
+  if (!typesMatchCanonical(expectedPrimary, reply.eip712.types)) {
+    return {
+      ok: false,
+      code: "CART_MANDATE_TAMPERED",
+      reason: `EIP-712 types for ${expectedPrimary} differ from the canonical schema the debtor signs`,
+    };
+  }
+
   if (
     exp.expectedProtocol === "eip3009" &&
     reply.eip712.domain.verifyingContract.toLowerCase() !== exp.expectedTokenAddress.toLowerCase()
@@ -192,6 +246,16 @@ export function verifyBeforeHspSigning(
     const permAmt = BigInt(String(permitted.amount ?? "0"));
     const deadline = BigInt(String(msg.deadline ?? "0"));
     const nowSec = BigInt(exp.nowUnix ?? Math.floor(Date.now() / 1000));
+    const spender = String(msg.spender ?? "").toLowerCase();
+    const expectedSpender = (exp.expectedPermit2Spender ?? HSP_PROD_RELAYER).toLowerCase();
+    if (spender !== expectedSpender) {
+      return {
+        ok: false,
+        code: "CART_MANDATE_TAMPERED",
+        reason: `Permit2 spender ${msg.spender} is not the pinned HSP spender ${expectedSpender}`,
+        details: { spender, expectedSpender },
+      };
+    }
     if (permToken !== exp.expectedTokenAddress.toLowerCase() || permAmt !== tokenTotalRaw) {
       return {
         ok: false,

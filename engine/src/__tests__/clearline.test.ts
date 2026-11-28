@@ -16,6 +16,11 @@ import { computeMultilateralNetting } from "../netting.ts";
 import { reconcileCreditorDeltas, signHspEip712Payload } from "../settleRunner.ts";
 import { signObligationTicket, verifyObligationTicketSignature } from "../ticketAuth.ts";
 import { collectEpochApprovals, epochApprovalDigest, type EpochApprovalParams } from "../epochApproval.ts";
+import { verifyOnChainEpoch, type EpochReader } from "../onChainEpoch.ts";
+import { PaymentAttemptStore, attemptKey, planPayment } from "../paymentAttempts.ts";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { HexAddress, ObligationTicket } from "../types.ts";
 
 test("canonicalJSON matches HSP Appendix sorting rules", () => {
@@ -409,6 +414,28 @@ test("Permit2 Signing Firewall validates USDT on Chain 177 and rejects tampered 
   );
   assert.equal(badDeadline.ok, false);
   if (!badDeadline.ok) assert.equal(badDeadline.code, "QUOTE_EXPIRED_30043");
+
+  // Permit2 does not sign the recipient, so any spender other than the pinned HSP one is refused
+  const badSpender = verifyBeforeHspSigning(
+    { ...reply, eip712: { ...reply.eip712, message: { ...reply.eip712.message, spender: "0x000000000000000000000000000000000000beef" } } },
+    exp,
+  );
+  assert.equal(badSpender.ok, false);
+  if (!badSpender.ok) assert.equal(badSpender.code, "CART_MANDATE_TAMPERED");
+
+  // A server-supplied schema that differs from the canonical one is refused before signing
+  const badTypes = verifyBeforeHspSigning(
+    {
+      ...reply,
+      eip712: {
+        ...reply.eip712,
+        types: { ...reply.eip712.types, PermitTransferFrom: [{ name: "permitted", type: "TokenPermissions" }, { name: "nonce", type: "uint256" }] },
+      },
+    },
+    exp,
+  );
+  assert.equal(badTypes.ok, false);
+  if (!badTypes.ok) assert.equal(badTypes.code, "CART_MANDATE_TAMPERED");
 });
 
 test("Admission gate rejects zero/negative amounts, self-payments, and duplicate ticket IDs", () => {
@@ -521,4 +548,63 @@ test("Epoch approval digest matches ClearlineClearinghouse.epochApprovalDigest a
 
   // A participant without a key cannot be silently skipped
   await assert.rejects(collectEpochApprovals(new Map([[debtorKey.address.toLowerCase(), debtorKey]]), p), /No signing key/);
+});
+
+test("Live epoch check refuses wrong chain, unopened epoch, root or amount mismatch, and a near deadline", async () => {
+  const ch = "0x00000000000000000000000000000000000000c1" as HexAddress;
+  const debtor = "0x1000000000000000000000000000000000000001" as HexAddress;
+  const root = `0x${"aa".repeat(32)}`;
+  const excluded = `0x${"bb".repeat(32)}`;
+  const stub = (o: { chainId?: number; openedAt?: bigint; root?: string; amount?: bigint; deadline?: bigint; code?: string } = {}): EpochReader => ({
+    getChainId: async () => o.chainId ?? 177,
+    getBlock: async () => ({ timestamp: 1_000_000n }),
+    getCode: async () => o.code ?? "0x6080",
+    readContract: async ({ functionName }) => {
+      if (functionName === "token") return "0xf1b50ed67a9e2cc94ad3c477779e2d4cbfff9029";
+      if (functionName === "epochs") {
+        return [o.root ?? root, excluded, 182_000n, 0n, 0n, 0n, 1n, 4n, o.openedAt ?? 999_000n, o.deadline ?? 1_010_000n, false];
+      }
+      return [{ debtor, amount: o.amount ?? 182_000n, paidAmount: 0n, settled: false, defaulted: false }];
+    },
+  });
+  const exp = {
+    clearinghouse: ch,
+    chainId: 177,
+    epochId: 1,
+    debtor,
+    expectedEpochRoot: root,
+    expectedExcludedRoot: excluded,
+    expectedNetDebitRaw: 182_000n,
+    minSecondsBeforeDeadline: 900,
+  };
+
+  const ok = await verifyOnChainEpoch(stub(), exp);
+  assert.equal(ok.legAmountRaw, 182_000n);
+  assert.equal(ok.secondsLeft, 10_000);
+
+  await assert.rejects(verifyOnChainEpoch(stub({ chainId: 84532 }), exp), /RPC is chain 84532/);
+  await assert.rejects(verifyOnChainEpoch(stub({ code: "0x" }), exp), /No contract deployed/);
+  await assert.rejects(verifyOnChainEpoch(stub({ openedAt: 0n }), exp), /never opened/);
+  await assert.rejects(verifyOnChainEpoch(stub({ root: `0x${"cc".repeat(32)}` }), exp), /epochRoot/);
+  await assert.rejects(verifyOnChainEpoch(stub({ amount: 182_001n }), exp), /On-chain leg is 182001/);
+  await assert.rejects(verifyOnChainEpoch(stub({ deadline: 1_000_500n }), exp), /deadline/);
+});
+
+test("Payment attempts: a retry never creates a second order while an authorization may be live", () => {
+  const dir = mkdtempSync(join(tmpdir(), "clearline-attempts-"));
+  const store = new PaymentAttemptStore(dir);
+  const key = attemptKey(177, "0x00000000000000000000000000000000000000C1", 1, "0x1000000000000000000000000000000000000001");
+  const base = { legSettled: false, receiverBalanceRaw: 0n, legAmountRaw: 182_000n };
+
+  assert.equal(planPayment({ ...base, attempt: store.load(key) }), "pay");
+  store.save({ key, stage: "ordering", orderId: "O1" });
+  assert.equal(planPayment({ ...base, attempt: store.load(key) }), "pay", "no authorization sent yet");
+  store.save({ key, stage: "authorized", orderId: "O1" });
+  assert.equal(planPayment({ ...base, attempt: store.load(key) }), "resume-submit");
+  store.save({ key, stage: "submitting", orderId: "O1" });
+  assert.equal(planPayment({ ...base, attempt: store.load(key) }), "resume-poll");
+  assert.equal(store.load(key)?.orderId, "O1", "same order is resumed");
+
+  assert.equal(planPayment({ ...base, attempt: store.load(key), receiverBalanceRaw: 182_000n }), "sweep-only");
+  assert.equal(planPayment({ ...base, attempt: undefined, legSettled: true }), "already-settled");
 });

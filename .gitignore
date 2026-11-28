@@ -15,3 +15,6 @@ contracts/broadcast/
 dist/
 .DS_Store
 *.log
+
+# Local payment-attempt records (resume state for hsp:settle)
+.clearline-state/

@@ -1158,7 +1158,11 @@ function renderHspFlow() {
         status: "payment-finalized",
         safe_reached: true,
         finalized_reached: true,
-        clearinghouse_actions: ["sweepDebtor(1, deskBroker) -> 182000", "settleEpoch(1) -> 4 creditors paid 100%"],
+        clearinghouse_actions: [
+          "sweepDebtor(1, deskBroker) -> 182000",
+          "settleEpoch(1) -> 4 creditors allocated 100%",
+          "claimFor(1, creditor) x4 -> 4 creditors paid",
+        ],
         reusable_deposit_after_settlement: "50000 ($0.0500 untouched for Epoch #2)",
       },
       null,
@@ -1265,7 +1269,8 @@ function renderPlayground() {
         </div>
 
         <div>
-          <h3 style="margin-bottom:12px">Creditor payouts (${isTab ? "0% paid" : "100% paid in full"})</h3>
+          <h3 style="margin-bottom:4px">Creditor payouts (${isTab ? "0% paid" : "100% allocated, then collected"})</h3>
+          ${isTab ? "" : `<p class="muted text-xs" style="margin:0 0 12px">settleEpoch() allocates each payout; claimFor() then pays it to the creditor. A creditor that can't receive the token never blocks the others.</p>`}
           ${creditors
             .map((c) => {
               const paid = isTab ? 0 : c.owed;
@@ -1274,7 +1279,7 @@ function renderPlayground() {
                   <div class="creditor-bar-meta">
                     <strong>${c.label}</strong>
                     <span class="mono ${isTab ? "text-danger" : "strong-emerald"}">
-                      ${isTab ? `Short ${fmt(c.owed)} (0%)` : `Paid ${fmt(paid)} (100%)`}
+                      ${isTab ? `Short ${fmt(c.owed)} (0%)` : `Allocated ${fmt(paid)} &middot; Paid ${fmt(paid)}`}
                     </span>
                   </div>
                   <div class="bar-track">
@@ -1639,10 +1644,19 @@ async function hydrateEvidence() {
     if (!data.liveSettlement) return;
 
     const ev = data.liveSettlement;
+    // A saved receipt is "verified" only if it proves every step, not merely because it exists.
+    const gaps = [];
+    if (ev.mode !== "LIVE_HSP_QA_AND_ONCHAIN") gaps.push("no HSP payment in this run");
+    if (!ev.paymentFinalizedObservedAtIso) gaps.push("payment-finalized not observed");
+    if (ev.attributionReported !== "true") gaps.push(`attribution ${ev.attributionReported ?? "missing"}`);
+    if (ev.allCreditorsReconciled !== true) gaps.push("creditors not reconciled");
+    const fullyVerified = gaps.length === 0;
     const envBadge = document.getElementById("hspEnvBadge");
     if (envBadge) {
-      envBadge.className = "badge badge-emerald";
-      envBadge.textContent = `Live receipt verified · ${ev.settlementNetwork}`;
+      envBadge.className = `badge ${fullyVerified ? "badge-emerald" : "badge-amber"}`;
+      envBadge.textContent = fullyVerified
+        ? `Live receipt verified · ${ev.settlementNetwork}`
+        : `Receipt recorded, not fully verified · ${gaps.join(", ")}`;
     }
     const payToEl = document.getElementById("hspPayTo");
     if (payToEl && ev.predictedCreate2PayTo) {
@@ -1651,13 +1665,13 @@ async function hydrateEvidence() {
     const safeBadge = document.getElementById("safeStatusBadge");
     const finalBadge = document.getElementById("finalStatusBadge");
     const deployCell = document.getElementById("deploymentStatusCell");
-    if (safeBadge) {
+    if (safeBadge && ev.paymentSafeObservedAtIso) {
       safeBadge.className = "badge badge-emerald";
-      safeBadge.textContent = "payment-safe: live passed";
+      safeBadge.textContent = "payment-safe: observed";
     }
-    if (finalBadge) {
+    if (finalBadge && ev.paymentFinalizedObservedAtIso) {
       finalBadge.className = "badge badge-emerald";
-      finalBadge.textContent = "payment-finalized: live confirmed";
+      finalBadge.textContent = "payment-finalized: observed";
     }
     if (deployCell && ev.clearinghouseAddress) {
       deployCell.textContent = `${ev.clearinghouseAddress.slice(0, 6)}...${ev.clearinghouseAddress.slice(-4)} (${ev.settlementNetwork})`;
@@ -1671,8 +1685,18 @@ async function hydrateEvidence() {
           settlementNetwork: ev.settlementNetwork,
           clearinghouseAddress: ev.clearinghouseAddress,
           predictedCreate2PayTo: ev.predictedCreate2PayTo,
+          paymentPlan: ev.paymentPlan,
+          attributionReported: ev.attributionReported,
           sweepTxHash: ev.sweepTxHash,
           settleTxHash: ev.settleTxHash,
+          claimTxHashes: ev.claimTxHashes,
+          creditors: (ev.creditorReconciliation ?? []).map((r) => ({
+            account: r.account,
+            expected: r.expectedRaw,
+            allocated: r.allocatedRaw,
+            paid: r.paidOutRaw,
+            reconciled: r.matched,
+          })),
           allCreditorsReconciled: ev.allCreditorsReconciled,
           reusableDepositIntact: ev.reusableBondIntact,
           hspQaReport: ev.hspQaReport,
