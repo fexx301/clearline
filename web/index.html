@@ -569,7 +569,7 @@
               <p class="eyebrow">Official HSP agentic payment flow</p>
               <h2>Approve and sign the final net payment.</h2>
             </div>
-            <span class="badge badge-amber" id="hspEnvBadge">QA simulation · awaiting IP allowlist</span>
+            <span class="badge badge-amber">QA simulation</span>
           </div>
 
           <div class="checkout-grid">
@@ -629,6 +629,7 @@
                 <p class="muted text-xs">
                   Tools: <code class="inline-code">get_chain_config</code> &rarr;
                   <code class="inline-code">create_order</code> &rarr;
+                  <code class="inline-code">get_order</code> &rarr;
                   <code class="inline-code">prepare_payment</code> &rarr; local EIP-712 signature &rarr;
                   <code class="inline-code">finalize_payment</code>
                 </p>
@@ -644,8 +645,7 @@
                   <span class="badge badge-neutral" id="gate2Status">Waiting for Gate 1</span>
                 </div>
                 <p class="muted text-xs">
-                  Tools: <code class="inline-code">estimate_fee</code> (relayer gasless EIP-3009 / Permit2) &rarr;
-                  <code class="inline-code">submit_payment</code> &rarr;
+                  Review the locked quote, then <code class="inline-code">submit_payment</code> &rarr;
                   <code class="inline-code">query_payment</code> (poll 15s) &rarr;
                   <code class="inline-code">sweepDebtor()</code> &rarr;
                   <code class="inline-code">settleEpoch()</code>
@@ -658,7 +658,7 @@
               <div class="qa-report" id="qaReportBox" aria-live="polite">
                 <div class="qa-report-head">
                   <div>
-                    <span class="text-xs strong">HSP payment receipt</span>
+                    <span class="text-xs strong">Simulated HSP payment receipt</span>
                     <span class="muted text-xs"> (official &sect;8 format)</span>
                   </div>
                   <div class="status-pair">
@@ -670,6 +670,16 @@
               </div>
             </article>
           </div>
+          <section class="qa-report" id="liveSettlementPanel" hidden>
+            <div class="qa-report-head">
+              <h3>Live settlement receipt</h3>
+              <span class="badge" id="liveSettlementStatus"></span>
+            </div>
+            <details>
+              <summary class="text-sm">Payment, sweep, and creditor payouts</summary>
+              <pre class="mono qa-json" id="liveSettlementJson"></pre>
+            </details>
+          </section>
         </div>
       </section>
 
@@ -764,7 +774,7 @@
                 </div>
                 <div class="addr-row">
                   <span>Clearline deployment &amp; live receipts</span>
-                  <span class="muted" id="deploymentStatusCell">Pending HSP QA IP allowlist</span>
+                  <span class="muted" id="deploymentStatusCell">Live settlement receipt pending</span>
                 </div>
               </div>
             </article>

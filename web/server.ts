@@ -128,7 +128,7 @@ const server = createServer(async (req, res) => {
         JSON.stringify({
           liveSettlement,
           liveDeskSaved,
-          status: liveSettlement ? "LIVE_RECEIPTS_RECORDED" : "PENDING_HSP_QA_IP_ALLOWLIST",
+          status: liveSettlement ? "LIVE_RECEIPTS_RECORDED" : "PENDING_HSP_QA_SETTLEMENT",
         }),
       );
       return;

@@ -1121,7 +1121,7 @@ function renderHspFlow() {
     finalBadge.textContent = "payment-finalized: pending";
     jsonEl.textContent = JSON.stringify(
       {
-        mode: "QA_SIMULATION_PENDING_IP_ALLOWLIST",
+        mode: "QA_SIMULATION",
         merchant_name: "Clearline",
         order_id: "ord_clearline_epoch_1",
         pay_to: EXPECTED_PAY_TO,
@@ -1149,7 +1149,7 @@ function renderHspFlow() {
     finalBadge.textContent = "payment-finalized: polling...";
     jsonEl.textContent = JSON.stringify(
       {
-        mode: "QA_SIMULATION_PENDING_IP_ALLOWLIST",
+        mode: "QA_SIMULATION",
         merchant_name: "Clearline",
         order_id: "ord_clearline_epoch_1",
         pay_to: EXPECTED_PAY_TO,
@@ -1176,7 +1176,7 @@ function renderHspFlow() {
     finalBadge.textContent = "payment-finalized: confirmed";
     jsonEl.textContent = JSON.stringify(
       {
-        mode: "QA_SIMULATION_PENDING_IP_ALLOWLIST",
+        mode: "QA_SIMULATION",
         merchant_name: "Clearline",
         attribution_verified: true,
         order_id: "ord_clearline_epoch_1",
@@ -1671,67 +1671,52 @@ async function hydrateEvidence() {
     if (!data.liveSettlement) return;
 
     const ev = data.liveSettlement;
-    // A saved receipt is "verified" only if it proves every step, not merely because it exists.
     const gaps = [];
-    if (ev.mode !== "LIVE_HSP_QA_AND_ONCHAIN") gaps.push("no HSP payment in this run");
-    if (!ev.paymentFinalizedObservedAtIso) gaps.push("payment-finalized not observed");
+    if (ev.mode !== "LIVE_HSP_QA_AND_ONCHAIN") gaps.push("HSP payment evidence unavailable");
+    if (!ev.paymentFinalizedObservedAtIso) gaps.push("HSP final status unavailable");
     if (ev.attributionReported !== "true") gaps.push(`attribution ${ev.attributionReported ?? "missing"}`);
-    if (ev.allCreditorsReconciled !== true) gaps.push("creditors not reconciled");
+    if (ev.allCreditorsReconciled !== true) gaps.push("creditor reconciliation incomplete");
     const fullyVerified = gaps.length === 0;
-    const envBadge = document.getElementById("hspEnvBadge");
-    if (envBadge) {
-      envBadge.className = `badge ${fullyVerified ? "badge-emerald" : "badge-amber"}`;
-      envBadge.textContent = fullyVerified
-        ? `Live receipt verified · ${ev.settlementNetwork}`
-        : `Receipt recorded, not fully verified · ${gaps.join(", ")}`;
-    }
-    const payToEl = document.getElementById("hspPayTo");
-    if (payToEl && ev.predictedCreate2PayTo) {
-      payToEl.textContent = ev.predictedCreate2PayTo;
-    }
-    const safeBadge = document.getElementById("safeStatusBadge");
-    const finalBadge = document.getElementById("finalStatusBadge");
+    const recovered = ev.onChainRecovery?.authorized === true && ev.debtorLegOutcome === "paid" &&
+      ev.allCreditorsReconciled === true && ev.attributionReported === "true";
+    const badge = document.getElementById("liveSettlementStatus");
+    badge.className = `badge ${fullyVerified ? "badge-emerald" : "badge-amber"}`;
+    badge.textContent = fullyVerified ? `Live receipt verified · ${ev.settlementNetwork}` :
+      recovered ? "On-chain settlement verified · HSP final status unavailable" : `Receipt recorded · ${gaps.join(", ")}`;
+
     const deployCell = document.getElementById("deploymentStatusCell");
-    if (safeBadge && ev.paymentSafeObservedAtIso) {
-      safeBadge.className = "badge badge-emerald";
-      safeBadge.textContent = "payment-safe: observed";
-    }
-    if (finalBadge && ev.paymentFinalizedObservedAtIso) {
-      finalBadge.className = "badge badge-emerald";
-      finalBadge.textContent = "payment-finalized: observed";
-    }
     if (deployCell && ev.clearinghouseAddress) {
       deployCell.textContent = `${ev.clearinghouseAddress.slice(0, 6)}...${ev.clearinghouseAddress.slice(-4)} (${ev.settlementNetwork})`;
       deployCell.className = "strong-emerald";
     }
-    const jsonEl = document.getElementById("qaReportJson");
-    if (jsonEl) {
-      jsonEl.textContent = JSON.stringify(
-        {
-          mode: ev.mode,
-          settlementNetwork: ev.settlementNetwork,
-          clearinghouseAddress: ev.clearinghouseAddress,
-          predictedCreate2PayTo: ev.predictedCreate2PayTo,
-          paymentPlan: ev.paymentPlan,
-          attributionReported: ev.attributionReported,
-          sweepTxHash: ev.sweepTxHash,
-          settleTxHash: ev.settleTxHash,
-          claimTxHashes: ev.claimTxHashes,
-          creditors: (ev.creditorReconciliation ?? []).map((r) => ({
-            account: r.account,
-            expected: r.expectedRaw,
-            allocated: r.allocatedRaw,
-            paid: r.paidOutRaw,
-            reconciled: r.matched,
-          })),
-          allCreditorsReconciled: ev.allCreditorsReconciled,
-          reusableDepositIntact: ev.reusableBondIntact,
-          hspQaReport: ev.hspQaReport,
-        },
-        null,
-        2,
-      );
-    }
+    const jsonEl = document.getElementById("liveSettlementJson");
+    jsonEl.textContent = JSON.stringify(
+      {
+        mode: ev.mode,
+        settlementNetwork: ev.settlementNetwork,
+        clearinghouseAddress: ev.clearinghouseAddress,
+        predictedCreate2PayTo: ev.predictedCreate2PayTo,
+        paymentPlan: ev.paymentPlan,
+        attributionReported: ev.attributionReported,
+        sweepTxHash: ev.sweepTxHash,
+        settleTxHash: ev.settleTxHash,
+        claimTxHashes: ev.claimTxHashes,
+        creditors: (ev.creditorReconciliation ?? []).map((r) => ({
+          account: r.account,
+          expected: r.expectedRaw,
+          allocated: r.allocatedRaw,
+          paid: r.paidOutRaw,
+          reconciled: r.matched,
+        })),
+        allCreditorsReconciled: ev.allCreditorsReconciled,
+        reusableDepositIntact: ev.reusableBondIntact,
+        hspQaReport: ev.hspQaReport,
+        onChainRecovery: ev.onChainRecovery,
+      },
+      null,
+      2,
+    );
+    document.getElementById("liveSettlementPanel").hidden = false;
   } catch {
     // Pure static hosting fallback: keep simulation status cleanly
   }
