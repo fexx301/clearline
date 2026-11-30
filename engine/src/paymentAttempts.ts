@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import type { HspPaymentTracking } from "./hspPolling.ts";
 import type { HexAddress, HspPreparePaymentReply } from "./types.ts";
 
 /**
@@ -23,6 +24,7 @@ export interface PaymentAttempt {
   updatedAtIso: string;
   prepared?: HspPreparePaymentReply;
   finalized?: Record<string, unknown>;
+  tracking?: HspPaymentTracking;
 }
 
 export function attemptKey(chainId: number, clearinghouse: HexAddress, epochId: number, debtor: HexAddress): string {
@@ -114,9 +116,8 @@ export type PaymentPlan =
   | "pay";
 
 /**
- * Chooses the next step. A previous authorization is replaced only once the chain clock is past its
- * expiry and the receiver is still unfunded, i.e. it can no longer move money. An HSP error such as
- * 30043 alone never releases it.
+ * After a submit may have reached HSP, keep polling that order even after the authorization expires.
+ * An authorization that was never submitted can be replaced after its on-chain expiry.
  */
 export function planPayment(args: {
   attempt: PaymentAttempt | undefined;
@@ -130,13 +131,13 @@ export function planPayment(args: {
   const a = args.attempt;
   if (!a || a.stage === "ordering") return "pay";
 
-  const expiry = authorizationExpiryUnix(a.prepared);
-  if (expiry !== undefined && args.chainNowUnix > expiry) return "pay"; // expired unused: cannot move money
-
   if (a.stage === "paid") {
     throw new Error(`HSP reported order ${a.orderId} finalized, but the receiver is not funded; investigate before paying again`);
   }
   if (a.stage === "submitting") return "resume-poll";
+
+  const expiry = authorizationExpiryUnix(a.prepared);
+  if (expiry !== undefined && args.chainNowUnix > expiry) return "pay";
   if (a.stage === "authorized") return a.finalized ? "resume-submit" : "await-authorization-expiry";
   return "await-authorization-expiry"; // authorizing: outcome unknown
 }

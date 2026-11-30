@@ -186,6 +186,7 @@ async function runHspSettleCli() {
     expectedCreditors: epoch.netting.creditors,
     expectedPermit2Spender: process.env.HSP_PERMIT2_SPENDER as HexAddress | undefined,
     minSecondsBeforeDeadline: process.env.MIN_SECONDS_BEFORE_DEADLINE ? Number(process.env.MIN_SECONDS_BEFORE_DEADLINE) : undefined,
+    hspPollTimeoutSeconds: process.env.HSP_POLL_TIMEOUT_SECONDS ? Number(process.env.HSP_POLL_TIMEOUT_SECONDS) : undefined,
   });
   console.log(JSON.stringify(evidence, null, 2));
   const problems: string[] = [];

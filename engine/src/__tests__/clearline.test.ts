@@ -12,6 +12,7 @@ import { buildMerkleTree, canonicalJSON, getMerkleProof, verifyMerkleProof } fro
 import { buildCyclicAuditEpoch, buildSimulatedOperators } from "../desk.ts";
 import { verifyBeforeHspSigning, verifyEpochCompleteness } from "../firewall.ts";
 import { buildMockPreparePaymentReply, formatHspQaReport } from "../hspClient.ts";
+import { pollHspPayment, recordedHspFinality, type HspPaymentTracking } from "../hspPolling.ts";
 import { computeMultilateralNetting } from "../netting.ts";
 import {
   buildSubmitPaymentArgs,
@@ -629,7 +630,7 @@ test("Live epoch check refuses wrong chain, unopened epoch, root or amount misma
   assert.equal((await verifyOnChainEpoch(stub({ deadline: 1_000_500n }), exp)).secondsLeft, 500);
 });
 
-test("Payment attempts: one live authorization per leg, replaced only after it expires unused; one run at a time", () => {
+test("Payment attempts retain the same submitted order and save late HSP finality across polling runs", async () => {
   const dir = mkdtempSync(join(tmpdir(), "clearline-attempts-"));
   const store = new PaymentAttemptStore(dir);
   const key = attemptKey(177, "0x00000000000000000000000000000000000000C1", 1, "0x1000000000000000000000000000000000000001");
@@ -646,15 +647,60 @@ test("Payment attempts: one live authorization per leg, replaced only after it e
   assert.equal(plan("authorized"), "resume-submit");
   assert.equal(plan("submitting"), "resume-poll");
   assert.equal(store.load(key)?.orderId, "O1", "same order is resumed");
-  assert.equal(plan("submitting", { chainNowUnix: 1001 }), "pay", "expired unused on-chain: safe to replace");
+  assert.equal(plan("authorizing", { chainNowUnix: 1001 }), "pay", "expired authorization was never submitted");
+  assert.equal(plan("submitting", { chainNowUnix: 1001 }), "resume-poll", "an expired signature is not proof that a submitted transfer did not land");
   assert.equal(plan("authorizing", { receiverBalanceRaw: 182_000n }), "sweep-only");
   assert.equal(plan(undefined, { legSettled: true }), "already-settled");
   assert.throws(() => plan("paid"), /receiver is not funded/);
+  assert.throws(() => plan("paid", { chainNowUnix: 1001 }), /receiver is not funded/);
 
   const release = store.acquireLock(key);
   assert.throws(() => store.acquireLock(key, process.pid + 1), /Another run/);
   release();
   store.acquireLock(key)();
+
+  let now = 100_000;
+  const startedAt = now;
+  const hash = `0x${"ab".repeat(32)}`;
+  const logs: string[] = [];
+  const savedAttempt = store.save({ key, stage: "submitting", orderId: "O1", prepared });
+  const options = {
+    paymentRequestId: "PR1", flowId: "F1", merchantName: "Clearline",
+    now: () => now,
+    wait: async (ms: number) => { now += ms; },
+    log: (message: string) => { logs.push(message); },
+    save: (tracking: HspPaymentTracking) => store.save({ ...savedAttempt, tracking, stage: recordedHspFinality(tracking) ? "paid" : "submitting" }),
+    query: async (args: Record<string, string>) => {
+      assert.equal(args.expected_merchant_name, "Clearline");
+      assert.equal(Object.keys(args).length, 2, "both lookups identify the same order without mixing ids");
+      const elapsed = now - startedAt;
+      if (args.payment_request_id) {
+        assert.equal(args.payment_request_id, "PR1");
+        if (elapsed >= 645_000) throw new Error("gateway code 30001: payment invalid");
+      } else {
+        assert.equal(args.flow_id, "F1");
+        if (elapsed < 720_000) throw new Error("gateway code 10003: payment timeout");
+      }
+      const status = elapsed >= 720_000 ? "payment-finalized" : elapsed >= 15_000 ? "payment-safe" : "payment-included";
+      return { status, payment_request_id: "PR1", flow_id: "F1", attribution_verified: true, payment: { tx_signature: hash } };
+    },
+  };
+  await assert.rejects(pollHspPayment({ ...options, timeoutSeconds: 650 }), /finality is pending.*last lookup code=10003/);
+  assert.equal(store.load(key)?.stage, "submitting");
+  const tracking = store.load(key)?.tracking;
+  assert.deepEqual(tracking?.observations.map((row) => row.status), ["payment-included", "payment-safe"]);
+  assert.equal(tracking?.observations[1].observedAtIso, new Date(startedAt + 15_000).toISOString());
+  assert.equal(logs.filter((line) => line.includes("Ten-minute checkpoint")).length, 1);
+  await pollHspPayment({ ...options, timeoutSeconds: 120, tracking });
+  const resumed = store.load(key);
+  assert.equal(resumed?.stage, "paid");
+  assert.deepEqual(resumed?.tracking?.observations.slice(0, 2), tracking?.observations);
+  assert.equal(recordedHspFinality(resumed?.tracking)?.transactionHash, hash);
+  assert.equal(recordedHspFinality(resumed?.tracking)?.attributionVerified, true);
+  await assert.rejects(pollHspPayment({
+    ...options, timeoutSeconds: 1, query: async () => ({ status: "payment-finalized", payment_request_id: "OTHER", flow_id: "F1" }),
+  }), /different payment request or flow/);
+  assert.equal(store.load(key)?.stage, "paid");
 });
 
 test("VeriCheck freshness: a delivered block more than 30s behind the live head is struck; missing data is unverified", () => {

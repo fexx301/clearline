@@ -14,6 +14,7 @@ import {
   formatHspQaReport,
   type HspQaReport,
 } from "./hspClient.ts";
+import { DEFAULT_HSP_POLL_SECONDS, pollHspPayment, recordedHspFinality, type HspPaymentTracking } from "./hspPolling.ts";
 import { EPOCH_READ_ABI, verifyOnChainEpoch, type EpochReader } from "./onChainEpoch.ts";
 import { PaymentAttemptStore, attemptKey, authorizationExpiryUnix, planPayment, type PaymentPlan } from "./paymentAttempts.ts";
 import type { HexAddress, HspPreparePaymentReply, NetLeg } from "./types.ts";
@@ -83,6 +84,7 @@ export interface LiveSettlementEvidence {
   reusableBondIntact: boolean;
   creditorReconciliation: CreditorReconciliationRow[];
   allCreditorsReconciled: boolean;
+  hspTracking?: HspPaymentTracking;
 }
 
 function normalizeChainId(raw: number | string): number {
@@ -183,10 +185,6 @@ export async function promptHumanConfirmation(promptText: string): Promise<void>
   }
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms));
-}
-
 export interface LiveSettleConfig {
   mcpUrl?: string;
   rpcUrl: string;
@@ -206,6 +204,8 @@ export interface LiveSettleConfig {
   expectedPermit2Spender?: HexAddress;
   /** Refuse to start or submit a payment with less time than this before the epoch deadline (default 900s). */
   minSecondsBeforeDeadline?: number;
+  /** Maximum duration of one HSP polling run. A later run resumes the same submitted payment. */
+  hspPollTimeoutSeconds?: number;
   /** Where payment attempts are recorded (default `.clearline-state/` at the repo root, git-ignored). */
   attemptsDir?: string;
 }
@@ -226,6 +226,10 @@ export interface LiveSettleConfig {
 export async function runLiveHspSettlementAndReconcile(
   cfg: LiveSettleConfig,
 ): Promise<LiveSettlementEvidence> {
+  const pollTimeoutSeconds = cfg.hspPollTimeoutSeconds ?? DEFAULT_HSP_POLL_SECONDS;
+  if (!Number.isSafeInteger(pollTimeoutSeconds) || pollTimeoutSeconds <= 0) {
+    throw new Error("HSP_POLL_TIMEOUT_SECONDS must be a positive integer");
+  }
   const debtorAccount = privateKeyToAccount(cfg.debtorPrivateKey);
   const executorAccount = privateKeyToAccount(cfg.executorPrivateKey ?? cfg.debtorPrivateKey);
   const publicClient = createPublicClient({ transport: http(cfg.rpcUrl) });
@@ -285,6 +289,8 @@ export async function runLiveHspSettlementAndReconcile(
   // ---- 2. Resume or start exactly one payment attempt for this leg ----
   const store = new PaymentAttemptStore(cfg.attemptsDir ?? STATE_DIR);
   const key = attemptKey(cfg.chainId, cfg.clearinghouseAddress, cfg.epochId, debtorAccount.address);
+  const outDir = cfg.chainId === 31337 ? resolve(STATE_DIR, "local") : EVIDENCE_DIR;
+  const perAttempt = resolve(outDir, "settlements", `${key}.json`);
   const releaseLock = store.acquireLock(key);
   try {
   let attempt = store.load(key);
@@ -296,6 +302,10 @@ export async function runLiveHspSettlementAndReconcile(
     chainNowUnix: onChain.chainNowUnix,
   });
   console.log(`[2/8] pay_to=${predictedPayTo}; recorded attempt=${attempt?.stage ?? "none"}; plan=${plan}`);
+  const previousEvidence = await readJsonIfExists<LiveSettlementEvidence>(perAttempt);
+  if (plan === "already-settled" && onChain.epochSettled && previousEvidence?.allCreditorsReconciled) {
+    return previousEvidence;
+  }
   if (plan === "await-authorization-expiry") {
     const exp = authorizationExpiryUnix(attempt?.prepared);
     throw new Error(
@@ -304,22 +314,22 @@ export async function runLiveHspSettlementAndReconcile(
     );
   }
   // A funded receiver from a known HSP order still gets its finality checked before sweeping.
-  const pollKnownOrder = plan === "sweep-only" && attempt !== undefined && attempt.stage !== "ordering" && attempt.stage !== "paid";
+  const pollKnownOrder = plan === "sweep-only" && attempt !== undefined && attempt.stage !== "ordering";
 
   let orderId = attempt?.orderId ?? "none";
   let prepared = attempt?.prepared;
   let finalized = attempt?.finalized;
-  let latestStatus = plan === "already-settled" || plan === "sweep-only" ? "receiver-funded" : "pending";
-  let latestQuery: Record<string, unknown> = {};
-  let paymentSafeObservedAtIso: string | null = null;
-  let paymentFinalizedObservedAtIso: string | null = null;
+  let tracking = attempt?.tracking;
 
-  const needsHsp = plan === "pay" || plan === "resume-submit" || plan === "resume-poll" || pollKnownOrder;
+  const shouldPoll = !recordedHspFinality(tracking) && (plan === "pay" || plan === "resume-submit" || plan === "resume-poll" || pollKnownOrder);
+  const needsHsp = shouldPoll || plan === "pay" || plan === "resume-submit";
   const hsp = new HspMcpClient(cfg.mcpUrl ?? HSP_QA_MCP_URL);
   if (needsHsp) {
     const health = await hsp.checkHealth();
     if (!health.ok) throw new Error(`HSP MCP health failed (HTTP ${health.status}). Ensure egress IP is allowlisted first.`);
     await hsp.initialize();
+  }
+  if (plan === "pay" || plan === "resume-submit") {
     const tools = await hsp.listTools();
     if (tools.missing.length > 0) throw new Error(`HSP MCP missing required tools: ${tools.missing.join(", ")}`);
     const config = await hsp.callTool<{
@@ -337,6 +347,7 @@ export async function runLiveHspSettlementAndReconcile(
   // ---- 3. New order → firewall → Gate #1 → sign → finalize (recorded as authorized) ----
   if (plan === "pay") {
     await requireTimeLeft("authorize a new payment");
+    tracking = undefined;
     orderId = `CLEARLINE-EP${cfg.epochId}-${Date.now()}`;
     const paymentRequestId = `PR-${orderId}`;
     attempt = store.save({ key, stage: "ordering", orderId });
@@ -469,12 +480,8 @@ export async function runLiveHspSettlementAndReconcile(
       console.log("[6/8] submit_payment:", JSON.stringify(await hsp.callTool("submit_payment", submitArgs)));
     } catch (err) {
       if ((err as Error).message.includes("30043")) {
-        // A quote error alone does not prove the authorization is dead: keep it recorded until it expires on-chain.
-        store.save({ key, stage: "authorized", orderId, prepared, finalized });
-        const exp = authorizationExpiryUnix(prepared);
         throw new Error(
-          `Gateway returned 30043 (quote expired) at submit. The signed authorization stays recorded; ` +
-            `re-run after ${exp ? new Date(exp * 1000).toISOString() : "it expires"} to start a fresh order.`,
+          `Gateway returned 30043 at submit for order ${orderId}. Re-run to query the recorded payment before any recovery.`,
         );
       }
       throw err;
@@ -482,52 +489,38 @@ export async function runLiveHspSettlementAndReconcile(
   }
 
   // ---- Poll (new submission or resumed attempt) ----
-  if (needsHsp) {
-    if (!prepared) throw new Error(`Recorded order ${orderId} has no payment request to query`);
-    for (let poll = 1; poll <= 40; poll++) {
-      latestQuery = await hsp.callTool<Record<string, unknown>>("query_payment", {
-        payment_request_id: prepared.payment_request_id,
-        expected_merchant_name: HSP_TEAM_NAME,
-      });
-      const paymentObj = (latestQuery.payment as Record<string, unknown>) ?? latestQuery;
-      latestStatus = String(paymentObj.status ?? latestQuery.status ?? "unknown");
-      console.log(`[7/8] Poll #${poll}: status=${latestStatus}`);
-      if (latestStatus === "payment-safe" && !paymentSafeObservedAtIso) {
-        paymentSafeObservedAtIso = new Date().toISOString();
-        console.log("  -> Reached payment-safe (half confirmations — NOT YET FINALIZED; continuing poll)");
-      }
-      if (latestStatus === "payment-finalized") {
-        paymentFinalizedObservedAtIso = new Date().toISOString();
-        attempt = store.save({ key, stage: "paid", orderId, prepared, finalized });
-        break;
-      }
-      if (latestStatus === "payment-failed") throw new Error(`HSP payment failed: ${JSON.stringify(latestQuery)}`);
-      await sleep(15_000);
-    }
-    if (latestStatus !== "payment-finalized") {
-      throw new Error(`Timed out waiting for payment-finalized (last status=${latestStatus}); re-run resumes polling order ${orderId}`);
-    }
+  if (shouldPoll) {
+    if (!attempt || !prepared) throw new Error(`Recorded order ${orderId} has no payment request to query`);
+    const recorded = attempt;
+    tracking = await pollHspPayment({
+      paymentRequestId: prepared.payment_request_id,
+      flowId: prepared.flow_id,
+      merchantName: HSP_TEAM_NAME,
+      tracking,
+      timeoutSeconds: pollTimeoutSeconds,
+      query: (args) => hsp.callTool("query_payment", args),
+      save: (tracking) => store.save({ ...recorded, tracking, stage: recordedHspFinality(tracking) ? "paid" : recorded.stage }),
+    });
   }
 
-  // Attribution exactly as HSP reported it; never assumed.
-  const attr = latestQuery.attribution_verified;
-  const attributionReported: LiveSettlementEvidence["attributionReported"] = !needsHsp
+  const hspFinality = recordedHspFinality(tracking);
+  const attr = hspFinality?.attributionVerified;
+  const attributionReported: LiveSettlementEvidence["attributionReported"] = !hspFinality
     ? "not-queried"
     : attr === true
       ? "true"
       : attr === false
         ? "false"
         : "missing";
-  const paymentObj = (latestQuery.payment as Record<string, unknown>) ?? latestQuery;
   const hspQaReport = formatHspQaReport({
-    status: latestStatus,
+    status: hspFinality?.status ?? "receiver-funded",
     merchantName: HSP_TEAM_NAME,
     attributionVerified: attr === true,
     network: cfg.network,
     tokenTotalRaw: prepared?.token_total_raw,
     toPayAddress: predictedPayTo,
     payerAddress: debtorAccount.address,
-    txSignature: String(paymentObj.tx_signature ?? paymentObj.tx_hash ?? "unavailable"),
+    txSignature: hspFinality?.transactionHash,
   });
 
   // ---- 5. Sweep, settle, collect claims, reconcile against the contract ----
@@ -584,7 +577,7 @@ export async function runLiveHspSettlementAndReconcile(
 
   const evidence: LiveSettlementEvidence = {
     recordedAtIso: new Date().toISOString(),
-    mode: needsHsp ? "LIVE_HSP_QA_AND_ONCHAIN" : "ONCHAIN_SETTLEMENT_ONLY",
+    mode: hspFinality ? "LIVE_HSP_QA_AND_ONCHAIN" : "ONCHAIN_SETTLEMENT_ONLY",
     epochId: cfg.epochId,
     settlementChainId: cfg.chainId,
     settlementNetwork: cfg.network,
@@ -595,8 +588,8 @@ export async function runLiveHspSettlementAndReconcile(
     payToHadZeroCodeBeforeSweep,
     paymentPlan: plan,
     orderId,
-    paymentSafeObservedAtIso,
-    paymentFinalizedObservedAtIso,
+    paymentSafeObservedAtIso: tracking?.observations.find((row) => row.status === "payment-safe")?.observedAtIso ?? null,
+    paymentFinalizedObservedAtIso: hspFinality?.observedAtIso ?? null,
     attributionReported,
     hspQaReport,
     receiverBalanceBeforeSweepRaw: receiverBalanceBeforeSweep.toString(),
@@ -610,13 +603,12 @@ export async function runLiveHspSettlementAndReconcile(
     reusableBondIntact: debtorBondAfter >= debtorBondBefore,
     creditorReconciliation,
     allCreditorsReconciled: allMatched,
+    hspTracking: tracking,
   };
 
   // One receipt per attempt; a later claims-only or sweep-only run keeps the original HSP proof.
   // Local test chains never write into the published evidence.
-  const outDir = cfg.chainId === 31337 ? resolve(STATE_DIR, "local") : EVIDENCE_DIR;
-  const perAttempt = resolve(outDir, "settlements", `${key}.json`);
-  const merged = mergeSettlementReceipt(await readJsonIfExists<LiveSettlementEvidence>(perAttempt), evidence);
+  const merged = mergeSettlementReceipt(previousEvidence, evidence);
   await mkdir(dirname(perAttempt), { recursive: true });
   await writeFile(perAttempt, JSON.stringify(merged, null, 2) + "\n", "utf8");
   await writeFile(resolve(outDir, "live-settlement-receipt.json"), JSON.stringify(merged, null, 2) + "\n", "utf8");
@@ -752,6 +744,7 @@ export function mergeSettlementReceipt(
     orderId: previous.orderId,
     paymentSafeObservedAtIso: previous.paymentSafeObservedAtIso,
     paymentFinalizedObservedAtIso: previous.paymentFinalizedObservedAtIso,
+    hspTracking: previous.hspTracking,
     attributionReported: previous.attributionReported,
     hspQaReport: previous.hspQaReport,
     payToHadZeroCodeBeforeSweep: previous.payToHadZeroCodeBeforeSweep,
