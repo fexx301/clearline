@@ -38,9 +38,17 @@ jobs:
           chmod +x scripts/review.sh
           ./scripts/review.sh 2>&1 | tee review.log
 
+      - name: Replay the local recovery with judge approval
+        run: |
+          set -o pipefail
+          printf 'YES\n' | ./scripts/replay-recovery.sh | tee recovery.log
+          grep -Fq '4/4 payouts reconciled.' recovery.log
+
       - name: Upload review log
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: clearline-review-${{ github.run_id }}
-          path: review.log
+          path: |
+            review.log
+            recovery.log

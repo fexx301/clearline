@@ -25,6 +25,18 @@ Built for **HSK Chain Horizon Hackathon · Seoul (Track 2: Agent Payments & A2A 
 
 ---
 
+## Replay the gateway failure locally
+
+From the repository root, run:
+
+```bash
+./scripts/replay-recovery.sh
+```
+
+With Node 24+, npm, and Foundry installed, this starts a disposable Anvil chain with generated wallets. First use may download engine dependencies and Solidity 0.8.24. The replay uses the recorded epoch #2 HSP statuses and injects the observed lookup errors on an accelerated clock. A locally signed mock-USDC transfer funds the real clearinghouse’s predicted receiver. [Recorded Sepolia receipt](evidence/settlements/chain11155111-epoch2.json)
+
+At the prompt, type **YES** to recover the verified transfer. The command checks four token balance increases totaling **0.182000 USDC**, credits the **0.000037 USDC** surplus to the deposit, then retries collection and checks each duplicate claim. Any other response ends the replay before the sweep. The launcher discards the chain on exit.
+
 ## Paying Agents Later Is Easy. Paying Them Later Safely Is Clearline.
 
 HSP requires **2 explicit human confirmations per payment** (sign + submit) and has **no refund API**. Across a 24-job cyclic due-diligence workflow, **2 bad jobs (`$0.0320`) fail verification** and **22 jobs (`$0.6220`) pass**. With the same quality check on both sides, paying those 22 verified jobs individually takes **44 approvals**. Clearline takes **2** (1 net debtor) and reduces settlement volume by **70.7%** (`$0.6220 → $0.1820`):
