@@ -1,50 +1,76 @@
 {
-  "recordedAtIso": "2026-11-30T12:10:16.278Z",
+  "recordedAtIso": "2026-11-30T18:01:40.525Z",
   "mode": "LIVE_HSP_QA_AND_ONCHAIN",
-  "epochId": 1,
+  "epochId": 2,
   "settlementChainId": 11155111,
   "settlementNetwork": "sepolia",
   "clearinghouseAddress": "0x837fEbE8be788333048E42e142262b0dDC12BE4a",
   "tokenAddress": "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238",
   "debtorAddress": "0xd87e8046e2417e5DB00Ac14E45bF52B7Ce824Ae0",
-  "predictedCreate2PayTo": "0x9999300E801FB7C4f988e668b83A13b2362FDbaE",
+  "predictedCreate2PayTo": "0x0bbb17277CC15855c1507DF34e2FF8Deda79fDC1",
   "payToHadZeroCodeBeforeSweep": true,
   "paymentPlan": "sweep-only",
-  "orderId": "CLEARLINE-EP1-1796038819640",
-  "paymentSafeObservedAtIso": "2026-11-30T11:45:10Z",
+  "orderId": "CLEARLINE-EP2-1796059533221",
+  "paymentSafeObservedAtIso": "2026-11-30T17:31:08.478Z",
   "paymentFinalizedObservedAtIso": null,
   "attributionReported": "true",
+  "hspTracking": {
+    "startedAtIso": "2026-11-30T17:28:30.174Z",
+    "observations": [
+      {
+        "observedAtIso": "2026-11-30T17:28:31.597Z",
+        "status": "payment-submitted",
+        "attributionVerified": true
+      },
+      {
+        "observedAtIso": "2026-11-30T17:28:47.656Z",
+        "status": "payment-included",
+        "attributionVerified": true,
+        "transactionHash": "0x18534a70421d2c5a7066b71f08bca84d94574114852cbea2d14ebf242a50a5a3"
+      },
+      {
+        "observedAtIso": "2026-11-30T17:31:08.478Z",
+        "status": "payment-safe",
+        "attributionVerified": true,
+        "transactionHash": "0x18534a70421d2c5a7066b71f08bca84d94574114852cbea2d14ebf242a50a5a3"
+      }
+    ],
+    "lastLookupError": {
+      "observedAtIso": "2026-11-30T17:58:30.549Z",
+      "code": "10003"
+    }
+  },
   "hspQaReport": {
     "paymentStatus": "payment-safe",
     "hackathonTeam": "Clearline",
     "teamAttributionVerified": true,
     "network": "sepolia",
     "rawAuthorizationAmount": "182037",
-    "recipientAddress": "0x9999300E801FB7C4f988e668b83A13b2362FDbaE",
+    "recipientAddress": "0x0bbb17277CC15855c1507DF34e2FF8Deda79fDC1",
     "payerAddress": "0xd87e8046e2417e5DB00Ac14E45bF52B7Ce824Ae0",
-    "transactionHash": "0xe9255b6ce00c6041229dae50ddea210d898c2ffce69bdd265f4fea08cec7dfa2",
-    "statusNote": "HSP last reported payment-safe. The payment was independently verified on finalized Sepolia, and HSP later returned gateway error 30001."
+    "transactionHash": "0x18534a70421d2c5a7066b71f08bca84d94574114852cbea2d14ebf242a50a5a3",
+    "statusNote": "HSP last reported payment-safe. Sepolia finalized the transfer and HSP later returned gateway lookup error 10003."
   },
   "onChainRecovery": {
     "authorized": true,
-    "gatewayErrorCode": 30001,
-    "paymentBlock": "12243291",
-    "verifiedFinalizedBlock": "12243332",
+    "gatewayErrorCode": 10003,
+    "paymentBlock": "12244901",
+    "verifiedFinalizedBlock": "12244970",
     "method": "Sepolia consensus finality and ERC-20 transfer receipt"
   },
   "receiverBalanceBeforeSweepRaw": "182037",
-  "sweepTxHash": "0xc1850c495a90850fff70d595b410695115e58bb01c404363576cfa5c3c1ad907",
-  "settleTxHash": "0xf2e4c694369e58a8398b31e9bd11f21da243dc3383791dcf827e2e0b69604c0f",
+  "sweepTxHash": "0x95a7e9fcc0d726a0bebac5b4d689587f11a88b0f040e9be855aca172c463412d",
+  "settleTxHash": "0x6495084249babcc65995bc18a54e57df814af9aa718279bedee31a9dbb4a9ca1",
   "claimTxHashes": [
-    "0xed90f4764d37991a389d0ece51e910c0b08ed3e491feb66071af4934401ce719",
-    "0xb6178690cdd5de0421501844e381b679c6751db20fe38717be749c98d3f3ecb0",
-    "0x4f4c5bd525cd5870c3ed63a91b832cb1301666b2663bd679ebe00f5df7a622a9",
-    "0x55f81baa6bd6ef9072ce6d27c76b64639b30643815f86c82753a3910659fc867"
+    "0x2dd5e8054e9769a0c6eb0d3247f978ff681e72392c8db2d38b55f040a6125927",
+    "0x4b16b25bf10e7aad71d3c48a6e8c8233462adde499c62b1c87c68cc9134bfd95",
+    "0x3e3d50ef2a12262a3927ce05e3e8f0631591076d91c479ad2e724cc651416a04",
+    "0x7589d3d800f0135d7b749627e0c183f47756313e0bd69e340186a9f55e64b2d5"
   ],
   "claimFailures": [],
   "debtorLegOutcome": "paid",
-  "debtorBondBeforeRaw": "50000",
-  "debtorBondAfterRaw": "50037",
+  "debtorBondBeforeRaw": "50037",
+  "debtorBondAfterRaw": "50074",
   "reusableBondIntact": true,
   "creditorReconciliation": [
     {
@@ -53,8 +79,8 @@
       "allocatedRaw": "66000",
       "paidOutRaw": "66000",
       "claimableRaw": "0",
-      "beforeRaw": "20000",
-      "afterRaw": "86000",
+      "beforeRaw": "86000",
+      "afterRaw": "152000",
       "deltaRaw": "66000",
       "matched": true
     },
@@ -64,8 +90,8 @@
       "allocatedRaw": "23000",
       "paidOutRaw": "23000",
       "claimableRaw": "0",
-      "beforeRaw": "20000",
-      "afterRaw": "43000",
+      "beforeRaw": "43000",
+      "afterRaw": "66000",
       "deltaRaw": "23000",
       "matched": true
     },
@@ -75,8 +101,8 @@
       "allocatedRaw": "35000",
       "paidOutRaw": "35000",
       "claimableRaw": "0",
-      "beforeRaw": "20000",
-      "afterRaw": "55000",
+      "beforeRaw": "55000",
+      "afterRaw": "90000",
       "deltaRaw": "35000",
       "matched": true
     },
@@ -86,8 +112,8 @@
       "allocatedRaw": "58000",
       "paidOutRaw": "58000",
       "claimableRaw": "0",
-      "beforeRaw": "20000",
-      "afterRaw": "78000",
+      "beforeRaw": "78000",
+      "afterRaw": "136000",
       "deltaRaw": "58000",
       "matched": true
     }
