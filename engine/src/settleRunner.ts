@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
-import { createPublicClient, createWalletClient, http, parseAbi, verifyTypedData } from "viem";
+import { createPublicClient, createWalletClient, http, parseAbi, parseEventLogs, verifyTypedData, type TransactionReceipt } from "viem";
 import { privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
 import { canonicalJSON } from "./canonical.ts";
 import { buildCyclicAuditEpoch, type OperatorAddressOverrides } from "./desk.ts";
@@ -38,6 +38,21 @@ const ERC20_ABI = parseAbi([
   "function balanceOf(address owner) view returns (uint256)",
   "function allowance(address owner, address spender) view returns (uint256)",
 ]);
+
+const AUTHORIZATION_CANCELED_ABI = parseAbi([
+  "event AuthorizationCanceled(address indexed authorizer,bytes32 indexed nonce)",
+]);
+
+export function matchesFinalizedCancellation(
+  receipt: Pick<TransactionReceipt, "status" | "blockNumber" | "logs">,
+  finalizedBlock: bigint,
+  expected: { token: HexAddress; authorizer: HexAddress; nonce: string },
+): boolean {
+  if (receipt.status !== "success" || receipt.blockNumber > finalizedBlock) return false;
+  const logs = receipt.logs.filter((log) => log.address.toLowerCase() === expected.token.toLowerCase());
+  return parseEventLogs({ abi: AUTHORIZATION_CANCELED_ABI, logs }).some(({ args }) =>
+    args.authorizer.toLowerCase() === expected.authorizer.toLowerCase() && args.nonce.toLowerCase() === expected.nonce.toLowerCase());
+}
 
 export interface CreditorReconciliationRow {
   account: HexAddress;
@@ -294,12 +309,29 @@ export async function runLiveHspSettlementAndReconcile(
   const releaseLock = store.acquireLock(key);
   try {
   let attempt = store.load(key);
+  let authorizationCanceled = false;
+  if (attempt?.authorizationCancellationTxHash) {
+    const nonce = attempt.prepared?.eip712.message.nonce;
+    if (attempt.stage !== "authorized" || cfg.protocol !== "eip3009" || typeof nonce !== "string" || !/^0x[0-9a-f]{64}$/i.test(nonce)) {
+      throw new Error("Stored cancellation does not identify an unsubmitted EIP-3009 authorization");
+    }
+    const [receipt, finalizedBlock] = await Promise.all([
+      publicClient.getTransactionReceipt({ hash: attempt.authorizationCancellationTxHash }),
+      publicClient.getBlock({ blockTag: "finalized" }),
+    ]);
+    const block = await publicClient.getBlock({ blockNumber: receipt.blockNumber });
+    if (block.hash !== receipt.blockHash || !matchesFinalizedCancellation(receipt, finalizedBlock.number, { token: tokenAddress, authorizer: debtorAccount.address, nonce })) {
+      throw new Error("Stored authorization cancellation is not verified on the finalized chain");
+    }
+    authorizationCanceled = true;
+  }
   const plan = planPayment({
     attempt,
     legSettled: onChain.legSettled,
     receiverBalanceRaw: await receiverBalance(),
     legAmountRaw: onChain.legAmountRaw,
     chainNowUnix: onChain.chainNowUnix,
+    authorizationCanceled,
   });
   console.log(`[2/8] pay_to=${predictedPayTo}; recorded attempt=${attempt?.stage ?? "none"}; plan=${plan}`);
   const previousEvidence = await readJsonIfExists<LiveSettlementEvidence>(perAttempt);

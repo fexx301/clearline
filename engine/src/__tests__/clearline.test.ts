@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { recoverAddress } from "viem";
+import { encodeEventTopics, parseAbi, recoverAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import {
   CapacityReservationLedger,
@@ -17,6 +17,7 @@ import { computeMultilateralNetting } from "../netting.ts";
 import {
   buildSubmitPaymentArgs,
   collectClaims,
+  matchesFinalizedCancellation,
   mergeSettlementReceipt,
   reconcileCreditorDeltas,
   signHspEip712Payload,
@@ -635,7 +636,7 @@ test("Payment attempts retain the same submitted order and save late HSP finalit
   const store = new PaymentAttemptStore(dir);
   const key = attemptKey(177, "0x00000000000000000000000000000000000000C1", 1, "0x1000000000000000000000000000000000000001");
   const prepared = { eip712: { message: { validBefore: "1000" } } } as unknown as HspPreparePaymentReply;
-  const base = { legSettled: false, receiverBalanceRaw: 0n, legAmountRaw: 182_000n, chainNowUnix: 900 };
+  const base = { legSettled: false, receiverBalanceRaw: 0n, legAmountRaw: 182_000n, chainNowUnix: 900, authorizationCanceled: false };
   const plan = (stage?: "ordering" | "authorizing" | "authorized" | "submitting" | "paid", extra: Partial<typeof base> = {}) => {
     if (stage) store.save({ key, stage, orderId: "O1", prepared, finalized: stage === "authorized" ? { ok: true } : undefined });
     return planPayment({ ...base, ...extra, attempt: stage ? store.load(key) : undefined });
@@ -649,6 +650,9 @@ test("Payment attempts retain the same submitted order and save late HSP finalit
   assert.equal(store.load(key)?.orderId, "O1", "same order is resumed");
   assert.equal(plan("authorizing", { chainNowUnix: 1001 }), "pay", "expired authorization was never submitted");
   assert.equal(plan("submitting", { chainNowUnix: 1001 }), "resume-poll", "an expired signature is not proof that a submitted transfer did not land");
+  assert.equal(plan("authorized", { authorizationCanceled: true }), "pay", "a finalized cancellation permits re-quoting an unfunded leg");
+  assert.equal(plan("submitting", { authorizationCanceled: true }), "resume-poll");
+  assert.throws(() => plan("authorized", { authorizationCanceled: true, receiverBalanceRaw: 1n }), /partially funded/);
   assert.equal(plan("authorizing", { receiverBalanceRaw: 182_000n }), "sweep-only");
   assert.equal(plan(undefined, { legSettled: true }), "already-settled");
   assert.throws(() => plan("paid"), /receiver is not funded/);
@@ -658,6 +662,20 @@ test("Payment attempts retain the same submitted order and save late HSP finalit
   assert.throws(() => store.acquireLock(key, process.pid + 1), /Another run/);
   release();
   store.acquireLock(key)();
+
+  const token = "0x0000000000000000000000000000000000000001" as HexAddress;
+  const authorizer = "0x1000000000000000000000000000000000000001" as HexAddress;
+  const nonce = `0x${"12".repeat(32)}` as const;
+  const topics = encodeEventTopics({
+    abi: parseAbi(["event AuthorizationCanceled(address indexed authorizer,bytes32 indexed nonce)"]),
+    eventName: "AuthorizationCanceled", args: { authorizer, nonce },
+  });
+  const cancellation = { status: "success", blockNumber: 100n, logs: [{ address: token, data: "0x", topics }] } as unknown as Parameters<typeof matchesFinalizedCancellation>[0];
+  const expected = { token, authorizer, nonce };
+  assert.equal(matchesFinalizedCancellation(cancellation, 100n, expected), true);
+  assert.equal(matchesFinalizedCancellation(cancellation, 99n, expected), false);
+  assert.equal(matchesFinalizedCancellation(cancellation, 100n, { ...expected, nonce: `0x${"13".repeat(32)}` }), false);
+  assert.equal(matchesFinalizedCancellation(cancellation, 100n, { ...expected, token: authorizer }), false);
 
   let now = 100_000;
   const startedAt = now;

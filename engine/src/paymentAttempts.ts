@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { HspPaymentTracking } from "./hspPolling.ts";
-import type { HexAddress, HspPreparePaymentReply } from "./types.ts";
+import type { HexAddress, HexHash, HspPreparePaymentReply } from "./types.ts";
 
 /**
  * One HSP payment attempt per debtor leg, written to disk BEFORE each step that can move money,
@@ -25,6 +25,7 @@ export interface PaymentAttempt {
   prepared?: HspPreparePaymentReply;
   finalized?: Record<string, unknown>;
   tracking?: HspPaymentTracking;
+  authorizationCancellationTxHash?: HexHash;
 }
 
 export function attemptKey(chainId: number, clearinghouse: HexAddress, epochId: number, debtor: HexAddress): string {
@@ -125,6 +126,7 @@ export function planPayment(args: {
   receiverBalanceRaw: bigint;
   legAmountRaw: bigint;
   chainNowUnix: number;
+  authorizationCanceled?: boolean;
 }): PaymentPlan {
   if (args.legSettled) return "already-settled";
   if (args.receiverBalanceRaw >= args.legAmountRaw) return "sweep-only";
@@ -135,6 +137,11 @@ export function planPayment(args: {
     throw new Error(`HSP reported order ${a.orderId} finalized, but the receiver is not funded; investigate before paying again`);
   }
   if (a.stage === "submitting") return "resume-poll";
+
+  if (args.authorizationCanceled) {
+    if (args.receiverBalanceRaw > 0n) throw new Error(`Receiver for canceled order ${a.orderId} is partially funded; reconcile before paying again`);
+    return "pay";
+  }
 
   const expiry = authorizationExpiryUnix(a.prepared);
   if (expiry !== undefined && args.chainNowUnix > expiry) return "pay";
