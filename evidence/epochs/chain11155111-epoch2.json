@@ -1,0 +1,35 @@
+{
+  "chainId": 11155111,
+  "clearinghouse": "0x837fEbE8be788333048E42e142262b0dDC12BE4a",
+  "epochId": 2,
+  "epochRoot": "0x4eb22889587d8a64cdf8f7fc90e6ba0626f88bcd6a05a4f6c27d49c30ff30150",
+  "excludedRoot": "0x2a1246fcbfdb8828c1e94e0a354369abb5b9e952152558fd2b3a3c118d640092",
+  "settlementDeadline": 1796078808,
+  "debtors": [
+    {
+      "account": "0xd87e8046e2417e5DB00Ac14E45bF52B7Ce824Ae0",
+      "amountRaw": "182000",
+      "payTo": "0x0bbb17277CC15855c1507DF34e2FF8Deda79fDC1"
+    }
+  ],
+  "creditors": [
+    {
+      "account": "0x805aF1fA89638D7cc5E4ae3Ee000d852a0839b55",
+      "amountRaw": "66000"
+    },
+    {
+      "account": "0xdEc0F80a5dEfA0373817386851d314d90f80173a",
+      "amountRaw": "23000"
+    },
+    {
+      "account": "0xe7561Ecb740300e78CCF0824d9703fD35cD6f678",
+      "amountRaw": "35000"
+    },
+    {
+      "account": "0xE825890e8aC8418199cA01F7058a1672279D79d6",
+      "amountRaw": "58000"
+    }
+  ],
+  "setupTxs": [],
+  "openEpochTx": "0xfbd6b0dca731b920c1bdf744e9f0a3674127b73d0cfb2b7efa3bc7938dcd9822"
+}
