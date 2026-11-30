@@ -29,6 +29,7 @@ test("doc counts across README, AGENTS, and web/index.html match actual tests an
   const foundryInvariants = countMatches(invContractSrc, /^\s*function\s+invariant_[A-Za-z0-9_]*\s*\(/gm);
   const foundryForkTests = countMatches(forkContractSrc, /^\s*function\s+test[A-Za-z0-9_]*\s*\(/gm);
   const foundryOfflineTotal = foundryUnitFuzzTests + foundryInvariants;
+  const foundryTotal = foundryOfflineTotal + foundryForkTests;
 
   assert.equal(protocolEngineTests, 17, "Expected 17 protocol tests in clearline.test.ts");
   assert.equal(totalEngineTests, 19, "Expected 19 total engine tests (17 protocol + 2 doc guards)");
@@ -45,13 +46,13 @@ test("doc counts across README, AGENTS, and web/index.html match actual tests an
   // Guard against known stale figures or dropped rival-comparison copy creeping back in
   const forbiddenPatterns: Array<[RegExp, string]> = [
     [/Other Track 2 entries/i, "stale rival comparison copy"],
-    [/\b9 unit\b/i, "stale Foundry unit test count (should be 10)"],
+    [/\b9 unit\b/i, `stale Foundry unit test count (should be ${foundryUnitFuzzTests})`],
     [/\b5 stateful\b/i, "stale Foundry invariant count (should be 6)"],
     [/20,480/, "stale invariant call count (should be 24,576)"],
-    [/tests \(8\/8\)/i, "stale engine test count (should be 14/14)"],
+    [/tests \(8\/8\)/i, `stale engine test count (should be ${totalEngineTests}/${totalEngineTests})`],
     [/Pay Every Call \(24\)/, "stale 24-call label (verified UI label is 22)"],
     [/\b11\s*\/\s*11\b/, "stale 11/11 engine test count"],
-    [/\b12\s*\/\s*12\b/, "stale 12/12 engine test count (now 14/14 with doc guards)"],
+    [/\b(?:12\s*\/\s*12|14\s*\/\s*14)\b/, "stale engine test count"],
   ];
 
   for (const [name, content] of docs) {
@@ -62,13 +63,17 @@ test("doc counts across README, AGENTS, and web/index.html match actual tests an
 
   // Assert current accurate figures are present in README.md and web/index.html
   const readme = read("README.md");
+  const judgeGuide = read("AGENTS.md");
   const indexHtml = read("web/index.html");
+  assert.ok(readme.includes(`badge/Engine-${totalEngineTests}%2F${totalEngineTests}%20`), "README engine badge must match the engine suite");
+  assert.ok(readme.includes(`badge/Foundry-${foundryTotal}%2F${foundryTotal}%20`), "README Foundry badge must include the fork tests");
+  assert.ok(judgeGuide.includes(`**${foundryOfflineTotal}/${foundryOfflineTotal}** offline tests`), "AGENTS must state the offline Foundry count");
   assert.match(readme, new RegExp(`\\b${totalEngineTests}/${totalEngineTests}\\b`), "README must state exact engine test count");
   assert.match(readme, new RegExp(`\\b${foundryUnitFuzzTests}/${foundryUnitFuzzTests}\\b`), "README must state exact Foundry unit/fuzz count");
   assert.match(readme, new RegExp(`\\b${foundryInvariants}/${foundryInvariants}\\b`), "README must state exact Foundry invariant count");
   assert.match(readme, new RegExp(`\\b${foundryForkTests}/${foundryForkTests}\\b`), "README must state exact Mainnet fork count");
   assert.match(readme, /24,576/, "README must state 24,576 stateful invariant calls");
-  assert.match(indexHtml, new RegExp(`${foundryOfflineTotal + foundryForkTests}\\s*/\\s*${foundryOfflineTotal + foundryForkTests}`), "web/index.html must state exact Foundry pass count");
+  assert.match(indexHtml, new RegExp(`${foundryTotal}\\s*/\\s*${foundryTotal}`), "web/index.html must state exact Foundry pass count");
   assert.match(indexHtml, new RegExp(`${totalEngineTests}\\s*/\\s*${totalEngineTests}`), "web/index.html must state exact engine pass count");
 });
 

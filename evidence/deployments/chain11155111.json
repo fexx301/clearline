@@ -1,0 +1,21 @@
+{
+  "network": "sepolia",
+  "chainId": 11155111,
+  "settlementToken": "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238",
+  "coordinator": "0x94C2fE8E98E0A47f6517431E353B54f6b2F9Fdc4",
+  "sourceCommit": "7322d827dbf3d9fc63bc067e6a4164f52c76c821",
+  "factory": {
+    "address": "0xCCEA757f47dffA82085b6517b9BEB06e29c26D92",
+    "transactionHash": "0x28956d752fc5528450f8f2a3e7308db91aaf1175c1b66a1e6239f3ff79a8ea00",
+    "block": "12242254",
+    "gasUsed": "3957028",
+    "runtimeCodeHash": "0xe0c5613971d144a7b6721b4d771450094b8d2dd7e2b29210c30c8683caf3269d"
+  },
+  "clearinghouse": {
+    "address": "0x837fEbE8be788333048E42e142262b0dDC12BE4a",
+    "transactionHash": "0xaa5f69a18c5828418f22006fe6c76210ae63a7296a32a9c73cc6165b96cf2089",
+    "block": "12242260",
+    "gasUsed": "26807202",
+    "runtimeCodeHash": "0x79c19f11406c975bdd02767a1f2b127456cda7fbfe5c2d050ef326a82c88172a"
+  }
+}
