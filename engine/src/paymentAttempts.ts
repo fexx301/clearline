@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { HexAddress, HspPreparePaymentReply } from "./types.ts";
@@ -55,9 +56,10 @@ export class PaymentAttemptStore {
   save(attempt: Omit<PaymentAttempt, "updatedAtIso">): PaymentAttempt {
     const full: PaymentAttempt = { ...attempt, updatedAtIso: new Date().toISOString() };
     const p = this.path(attempt.key);
-    mkdirSync(dirname(p), { recursive: true });
-    writeFileSync(`${p}.tmp`, JSON.stringify(full, null, 2) + "\n");
-    renameSync(`${p}.tmp`, p);
+    const tmp = `${p}.${randomUUID()}.tmp`;
+    mkdirSync(dirname(p), { recursive: true, mode: 0o700 });
+    writeFileSync(tmp, JSON.stringify(full, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+    renameSync(tmp, p);
     return full;
   }
 
@@ -67,10 +69,10 @@ export class PaymentAttemptStore {
    */
   acquireLock(key: string, pid: number = process.pid): () => void {
     const lockPath = join(this.dir, `${key}.lock`);
-    mkdirSync(this.dir, { recursive: true });
+    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     for (let tries = 0; tries < 2; tries++) {
       try {
-        const fd = openSync(lockPath, "wx");
+        const fd = openSync(lockPath, "wx", 0o600);
         writeFileSync(fd, String(pid));
         closeSync(fd);
         return () => {

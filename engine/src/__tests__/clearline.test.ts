@@ -696,11 +696,34 @@ test("Settlement runner: a failed middle claim never stops later creditors, a re
   assert.equal(merged.attributionReported, "true");
   assert.deepEqual(merged.claimTxHashes, ["0x1", "0x2"]);
   assert.equal(merged.sweepTxHash, "0xs");
+  assert.equal(mergeSettlementReceipt(live, { ...rerun, debtorBondAfterRaw: "50037" }).reusableBondIntact, true);
+  assert.equal(mergeSettlementReceipt(live, { ...rerun, debtorBondAfterRaw: "49999" }).reusableBondIntact, false);
 
-  const prepared = { payment_request_id: "PR1", flow_id: "F1", token_total_raw: "182000" } as unknown as HspPreparePaymentReply;
-  const args = buildSubmitPaymentArgs(prepared, { signed_payload: "x" }, { orderId: "O1", payTo: A });
-  assert.equal(args.payment_request_id, "PR1");
-  assert.equal(args.flow_id, "F1");
-  assert.throws(() => buildSubmitPaymentArgs(prepared, { payment_request_id: "PR2" }, { orderId: "O1", payTo: A }), /recorded value is PR1/);
-  assert.throws(() => buildSubmitPaymentArgs(prepared, { pay_to: B }, { orderId: "O1", payTo: A }), /pay_to/);
+  const prepared = buildMockPreparePaymentReply({ paymentRequestId: "PR1", payTo: A, payer: B, chainId: 133, tokenAddress: C, tokenTotalRaw: 182000n });
+  prepared.payment_details_id = "DETAIL1";
+  const accepted = { network: "eip155:133", asset: C, payTo: A, amount: "182000" };
+  const authorization = { from: B, to: A, value: "182000" };
+  prepared.payment_payload = { x402Version: 2, accepted, payload: { authorization, signature: "" } };
+  const finalized = (requestId: string, signedValue: string, detailsId = "DETAIL1") => ({
+    cart_hash: prepared.cart_hash,
+    payment_mandate_json: JSON.stringify({ payment_mandate: {
+      user_authorization: "fixture-jwt",
+      payment_mandate_contents: {
+        payment_mandate_id: "PR1",
+        payment_details_id: detailsId,
+        payment_response: {
+          request_id: requestId,
+          details: { payment_payload: Buffer.from(JSON.stringify({
+            x402Version: 2, accepted, payload: { authorization: { ...authorization, value: signedValue }, signature: `0x${"11".repeat(65)}` },
+          })).toString("base64") },
+        },
+      },
+    } }),
+  });
+  const recorded = { orderId: "O1", payTo: A };
+  const valid = finalized("PR1", "182000");
+  assert.deepEqual(buildSubmitPaymentArgs(prepared, valid, recorded), { payment_mandate_json: valid.payment_mandate_json });
+  assert.throws(() => buildSubmitPaymentArgs(prepared, finalized("PR2", "182000"), recorded), /different payment request/);
+  assert.throws(() => buildSubmitPaymentArgs(prepared, finalized("PR1", "182000", "DETAIL2"), recorded), /different payment request/);
+  assert.throws(() => buildSubmitPaymentArgs(prepared, finalized("PR1", "182001"), recorded), /changed the quoted x402 payload/);
 });

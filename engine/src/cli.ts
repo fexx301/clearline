@@ -54,13 +54,14 @@ function compareWorkloads() {
 }
 
 async function runHspProbe() {
-  const client = new HspMcpClient(process.env.HSP_MCP_URL ?? HSP_QA_MCP_URL);
-  console.log(`Probing HSP Agentic Payment MCP at ${process.env.HSP_MCP_URL ?? HSP_QA_MCP_URL}...`);
+  const mcpUrl = process.env.HSP_MCP_URL ?? HSP_QA_MCP_URL;
+  const client = new HspMcpClient(mcpUrl);
+  console.log(`Probing HSP Agentic Payment MCP at ${mcpUrl}...`);
   const health = await client.checkHealth();
-  console.log("Health:", health);
+  console.log(`HSP health: HTTP ${health.status}`);
   if (!health.ok) {
-    console.log("Endpoint not yet allowlisted (expected until HSP ops processes Row 20 of the QA sheet). Stopping per Guide §1.");
-    process.exit(0);
+    const hint = health.status === 403 ? " Check the runner's egress IP against the HSP QA allowlist." : "";
+    throw new Error(`HSP health check failed (HTTP ${health.status}).${hint}`);
   }
   await client.initialize();
   const tools = await client.listTools();

@@ -4,6 +4,7 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { createPublicClient, createWalletClient, http, parseAbi, verifyTypedData } from "viem";
 import { privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
+import { canonicalJSON } from "./canonical.ts";
 import { buildCyclicAuditEpoch, type OperatorAddressOverrides } from "./desk.ts";
 import { CANONICAL_EIP712_TYPES, verifyBeforeHspSigning, verifyEpochCompleteness } from "./firewall.ts";
 import {
@@ -321,17 +322,27 @@ export async function runLiveHspSettlementAndReconcile(
     await hsp.initialize();
     const tools = await hsp.listTools();
     if (tools.missing.length > 0) throw new Error(`HSP MCP missing required tools: ${tools.missing.join(", ")}`);
-    console.log("[2/8] Live get_chain_config:", JSON.stringify(await hsp.callTool("get_chain_config", {})));
+    const config = await hsp.callTool<{
+      networks: Array<{ chain_id: number; name: string }>;
+      tokens: Array<{ chain_id: number; address: string; symbol: string; payment_protocol: string }>;
+    }>("get_chain_config", {});
+    if (!config.networks?.some((network) => network.chain_id === cfg.chainId && network.name === cfg.network) ||
+        !config.tokens?.some((token) => token.chain_id === cfg.chainId && token.symbol === cfg.coin &&
+          token.address.toLowerCase() === tokenAddress.toLowerCase() && token.payment_protocol === cfg.protocol)) {
+      throw new Error("HSP QA does not advertise this clearinghouse's network, token and signing protocol");
+    }
+    console.log("[2/8] HSP chain configuration matches the live clearinghouse");
   }
 
   // ---- 3. New order → firewall → Gate #1 → sign → finalize (recorded as authorized) ----
   if (plan === "pay") {
     await requireTimeLeft("authorize a new payment");
     orderId = `CLEARLINE-EP${cfg.epochId}-${Date.now()}`;
+    const paymentRequestId = `PR-${orderId}`;
     attempt = store.save({ key, stage: "ordering", orderId });
     const cart = HspMcpClient.buildCartMandate({
       orderId,
-      paymentRequestId: `PR-${orderId}`,
+      paymentRequestId,
       merchantName: HSP_TEAM_NAME,
       payTo: predictedPayTo,
       network: cfg.network,
@@ -341,18 +352,28 @@ export async function runLiveHspSettlementAndReconcile(
       usdValue: cfg.usdValue ?? "0.182",
       lineItemLabel: `Clearline Epoch #${cfg.epochId} Multilateral Net Settlement`,
     });
-    console.log("[3/8] create_order:", JSON.stringify(await hsp.callTool("create_order", { merchant_name: HSP_TEAM_NAME, pay_to: predictedPayTo, cart_mandate: cart })));
-    console.log("[3/8] get_order:", JSON.stringify(await hsp.callTool("get_order", { order_id: orderId })));
+    const order = await hsp.callTool<{ flow_id?: string; payment_request_id?: string; merchant_name?: string }>("create_order", {
+      merchant_name: HSP_TEAM_NAME, pay_to: predictedPayTo, cart_mandate: cart,
+    });
+    if (typeof order.flow_id !== "string" || !order.flow_id || order.payment_request_id !== paymentRequestId || order.merchant_name !== HSP_TEAM_NAME) {
+      throw new Error("HSP create_order did not return the expected merchant, payment request and checkout flow id");
+    }
+    console.log("[3/8] HSP order created");
+    await hsp.callTool("get_order", { flow_id: order.flow_id });
+    console.log("[3/8] HSP order loaded by flow id");
 
     const debtorProof = epoch.debtorProofs.get(debtorAccount.address.toLowerCase())!;
     for (let quoteAttempt = 1; ; quoteAttempt++) {
       if (quoteAttempt > 3) throw new Error("HSP quote kept expiring (30043); re-run to start a fresh order");
-      prepared = await hsp.callTool<HspPreparePaymentReply>("prepare_payment", {
-        order_id: orderId,
+      const quote = await hsp.callTool<HspPreparePaymentReply>("prepare_payment", {
+        flow_id: order.flow_id,
         payer: debtorAccount.address,
-        network: cfg.network,
-        coin: cfg.coin,
+        protocol: cfg.protocol,
       });
+      if (quote.payment_request_id !== paymentRequestId || (quote.flow_id !== undefined && quote.flow_id !== order.flow_id)) {
+        throw new Error("HSP prepare_payment changed the order's payment request or flow id");
+      }
+      prepared = { ...quote, flow_id: order.flow_id };
       await requireTimeLeft("authorize a new payment");
       const payerBalance = (await publicClient.readContract({ address: tokenAddress, abi: ERC20_ABI, functionName: "balanceOf", args: [debtorAccount.address] })) as bigint;
       const fw = verifyBeforeHspSigning(prepared, {
@@ -407,11 +428,10 @@ export async function runLiveHspSettlementAndReconcile(
       // Recorded BEFORE the signature leaves: if this run dies now, no later run creates a second authorization.
       attempt = store.save({ key, stage: "authorizing", orderId, prepared });
       finalized = await hsp.callTool<Record<string, unknown>>("finalize_payment", {
-        payment_request_id: prepared.payment_request_id,
-        flow_id: prepared.flow_id,
         signature,
         payment_payload: prepared.payment_payload,
         payment_mandate_contents: prepared.payment_mandate_contents,
+        cart_hash: prepared.cart_hash,
       });
       attempt = store.save({ key, stage: "authorized", orderId, prepared, finalized });
       console.log("[5/8] finalize_payment complete (authorization recorded):", JSON.stringify(finalized));
@@ -422,22 +442,28 @@ export async function runLiveHspSettlementAndReconcile(
   // ---- 4. Gate #2 → re-check chain → record submitting → submit ----
   if (plan === "pay" || plan === "resume-submit") {
     if (!prepared || !finalized) throw new Error(`Recorded attempt ${key} has no authorization to submit`);
-    const feeEstimate = await hsp.callTool<Record<string, unknown>>("estimate_fee", {
-      payment_request_id: prepared.payment_request_id,
-      flow_id: prepared.flow_id,
-    });
+    // prepare_payment already locked the quote. estimate_fee would replace it after the wallet signed.
+    const submitArgs = buildSubmitPaymentArgs(prepared, finalized, { orderId, payTo: predictedPayTo });
+    const quoteExpiresAt = Date.parse(prepared.quote_expires_at);
+    if (!Number.isFinite(quoteExpiresAt) || quoteExpiresAt <= Date.now()) {
+      throw new Error(`Order ${orderId} has an expired quote; wait for its recorded authorization to expire before retrying`);
+    }
     await promptHumanConfirmation(
       `[6/8 HUMAN CONFIRMATION GATE #2 — BEFORE SUBMIT]\n` +
         `  order_id:        ${orderId}\n` +
+        `  payer:           ${debtorAccount.address}\n` +
         `  pay_to (CREATE2):${predictedPayTo}\n` +
         `  token_total_raw: ${prepared.token_total_raw}\n` +
-        `  estimate_fee:    ${JSON.stringify(feeEstimate)}`,
+        `  quote_total_usd: ${prepared.payment_details_total ?? "unavailable"}\n` +
+        `  quote_expires:   ${prepared.quote_expires_at}`,
     );
     const recheck = await requireTimeLeft("submit the payment");
     if (recheck.legSettled || (await receiverBalance()) >= recheck.legAmountRaw) {
       throw new Error("Leg was settled or the receiver funded while waiting at Gate #2; not submitting. Re-run to sweep.");
     }
-    const submitArgs = buildSubmitPaymentArgs(prepared, finalized, { orderId, payTo: predictedPayTo });
+    if (quoteExpiresAt <= Date.now()) {
+      throw new Error(`Order ${orderId} quote expired while awaiting submission approval; the recorded authorization must expire before retrying`);
+    }
     attempt = store.save({ key, stage: "submitting", orderId, prepared, finalized });
     try {
       console.log("[6/8] submit_payment:", JSON.stringify(await hsp.callTool("submit_payment", submitArgs)));
@@ -457,10 +483,11 @@ export async function runLiveHspSettlementAndReconcile(
 
   // ---- Poll (new submission or resumed attempt) ----
   if (needsHsp) {
+    if (!prepared) throw new Error(`Recorded order ${orderId} has no payment request to query`);
     for (let poll = 1; poll <= 40; poll++) {
       latestQuery = await hsp.callTool<Record<string, unknown>>("query_payment", {
-        order_id: orderId,
-        payment_request_id: prepared?.payment_request_id,
+        payment_request_id: prepared.payment_request_id,
+        expected_merchant_name: HSP_TEAM_NAME,
       });
       const paymentObj = (latestQuery.payment as Record<string, unknown>) ?? latestQuery;
       latestStatus = String(paymentObj.status ?? latestQuery.status ?? "unknown");
@@ -580,7 +607,7 @@ export async function runLiveHspSettlementAndReconcile(
     debtorLegOutcome: legNow.legDefaulted ? "liquidated" : legNow.legSettled ? "paid" : "open",
     debtorBondBeforeRaw: debtorBondBefore.toString(),
     debtorBondAfterRaw: debtorBondAfter.toString(),
-    reusableBondIntact: debtorBondAfter === debtorBondBefore,
+    reusableBondIntact: debtorBondAfter >= debtorBondBefore,
     creditorReconciliation,
     allCreditorsReconciled: allMatched,
   };
@@ -618,8 +645,7 @@ async function readJsonIfExists<T>(path: string): Promise<T | undefined> {
 }
 
 /**
- * Arguments for submit_payment: what finalize_payment returned, but the recorded payment-request and flow ids
- * always win, and a gateway response naming a different order, recipient or amount is refused.
+ * Validate the gateway's finalized mandate against the approved quote and forward its JSON unchanged.
  */
 export function buildSubmitPaymentArgs(
   prepared: HspPreparePaymentReply,
@@ -642,7 +668,40 @@ export function buildSubmitPaymentArgs(
       throw new Error(`finalize_payment returned ${field}=${String(finalized[field])}, but the recorded value is ${expected}; not submitting`);
     }
   }
-  return { ...finalized, payment_request_id: prepared.payment_request_id, flow_id: prepared.flow_id };
+  const mandateJson = finalized.payment_mandate_json;
+  if (finalized.cart_hash !== prepared.cart_hash || typeof mandateJson !== "string") {
+    throw new Error("finalize_payment did not return a mandate for the recorded cart");
+  }
+  const request = JSON.parse(mandateJson) as {
+    payment_mandate?: {
+      user_authorization?: string;
+      payment_mandate_contents?: {
+        payment_mandate_id?: string;
+        payment_details_id?: string;
+        payment_response?: { request_id?: string; details?: { payment_payload?: string } };
+      };
+    };
+  };
+  const mandate = request?.payment_mandate;
+  const contents = mandate?.payment_mandate_contents;
+  const response = contents?.payment_response;
+  if (Object.keys(request ?? {}).length !== 1 || !mandate?.user_authorization ||
+      contents?.payment_mandate_id !== prepared.payment_request_id || response?.request_id !== prepared.payment_request_id ||
+      (prepared.payment_details_id !== undefined && contents.payment_details_id !== prepared.payment_details_id)) {
+    throw new Error("finalize_payment returned a mandate with a different payment request or payment details id");
+  }
+  const encodedPayload = response.details?.payment_payload;
+  if (typeof encodedPayload !== "string" || !encodedPayload) throw new Error("Finalized mandate has no signed x402 payload");
+  const signed = JSON.parse(Buffer.from(encodedPayload, "base64").toString("utf8")) as Record<string, unknown>;
+  const { payload: quotedPayload, ...quote } = prepared.payment_payload;
+  const { payload: signedPayload, ...envelope } = signed;
+  const { signature, ...authorization } = signedPayload as Record<string, unknown> ?? {};
+  const { signature: _unsigned, ...quotedAuthorization } = quotedPayload as Record<string, unknown> ?? {};
+  if (typeof signature !== "string" || !/^0x[0-9a-f]{130}$/i.test(signature) ||
+      canonicalJSON(envelope) !== canonicalJSON(quote) || canonicalJSON(authorization) !== canonicalJSON(quotedAuthorization)) {
+    throw new Error("finalize_payment changed the quoted x402 payload or omitted the signature");
+  }
+  return { payment_mandate_json: mandateJson };
 }
 
 /** Claims each creditor independently: one failure never stops the others, and a payout collected by someone else counts. */
@@ -683,7 +742,7 @@ export function mergeSettlementReceipt(
     claimTxHashes: [...previous.claimTxHashes, ...current.claimTxHashes],
     receiverBalanceBeforeSweepRaw: current.sweepTxHash === "not-needed" ? previous.receiverBalanceBeforeSweepRaw : current.receiverBalanceBeforeSweepRaw,
     debtorBondBeforeRaw: previous.debtorBondBeforeRaw,
-    reusableBondIntact: previous.debtorBondBeforeRaw === current.debtorBondAfterRaw,
+    reusableBondIntact: BigInt(current.debtorBondAfterRaw) >= BigInt(previous.debtorBondBeforeRaw),
   };
   if (current.mode === "LIVE_HSP_QA_AND_ONCHAIN" || previous.mode !== "LIVE_HSP_QA_AND_ONCHAIN") return onChain;
   return {

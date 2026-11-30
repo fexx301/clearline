@@ -124,6 +124,8 @@ export type Verdict<T = unknown> = AcceptVerdict<T> | RefusalVerdict;
 export interface HspPreparePaymentReply {
   flow_id?: string;
   payment_request_id: string;
+  payment_details_id?: string;
+  payment_details_total?: string;
   pay_to: HexAddress;
   payer: HexAddress;
   token_total_raw: string;
