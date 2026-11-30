@@ -7,11 +7,13 @@
 
 # Clearline
 
-**An AI vendor skipped its bill. Everyone still got paid.**
+**22 verified jobs became one payment.**
 
-> **Clearline lets AI agents run tabs with each other all day and settle once through HSP. If one doesn't pay, its deposit covers the others.**
+> Clearline lets AI agents buy work from each other on credit and settle their net balances through HSP. Operator deposits and a shared safety fund cover a single debtor default.
 
-*Clearline isn't an AI feature; it's the payment rail AI agents need. Agents buy from each other thousands of times a day, and no human can approve every one of those HSP payments.*
+**Try the workload.** The simulated five-agent desk cuts 44 approvals to 2. Join as a sixth operator, sign a ticket in your browser, then try increasing the amount after signing. [Interactive graph](https://useclearline.duckdns.org/#graph)
+
+**Inspect the live payment.** HSP attributed epoch #2 to Clearline and reported `payment-safe`. After its status lookup timed out, an operator approved recovery against the finalized Sepolia transfer. Four creditors collected exactly **0.182 test USDC** in total. [Payment transaction](https://sepolia.etherscan.io/tx/0x18534a70421d2c5a7066b71f08bca84d94574114852cbea2d14ebf242a50a5a3) · [Payout receipt](evidence/settlements/chain11155111-epoch2.json) · [Replay locally](#replay-the-gateway-failure-locally)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-001BFC)](LICENSE)
 [![Track 2: HSP](https://img.shields.io/badge/HSK%20Seoul-Track%202%20%C2%B7%20HSP%20A2A%20Settlement-001BFC)](#for-judges-rubric-map)
