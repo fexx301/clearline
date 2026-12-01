@@ -1342,6 +1342,16 @@ function renderPlayground() {
               <code class="mono">${isTab ? "n/a" : `${fmt(30000)} → ${fmt(4500)} each (pool loss borne here)`}</code>
             </div>
             <div class="kv-row">
+              <span>Live Mainnet 177 proof</span>
+              <span class="mono">
+                ${
+                  isTab
+                    ? "Simulated unprotected tab"
+                    : `<a class="inline-link" href="https://hashkey.blockscout.com/tx/0xa9555290b9ac0b5b2aabdb8c23193309489c9cedc4939ba902c81a9d74bc985b" target="_blank" rel="noreferrer">liquidateDefault 0xa955...985b</a> &middot; <a class="inline-link" href="https://hashkey.blockscout.com/tx/0x58d11f9a062afc22387376aaf9361549d6fa3cfb5043c0d54db0beca44ed649e" target="_blank" rel="noreferrer">settleEpoch 0x58d1...649e</a>`
+                }
+              </span>
+            </div>
+            <div class="kv-row">
               <span>Foundry proofs</span>
               <code class="mono">Cover1_CreditorsPaid100Percent &amp; PostDefault_AutoThrottle PASS</code>
             </div>

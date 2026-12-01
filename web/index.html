@@ -26,15 +26,15 @@
           <a href="#graph">Live graph</a>
           <a href="#playground">Try to break it</a>
           <a href="#compare">Why Clearline</a>
-          <a href="#hsp-checkout">HSP checkout</a>
-          <a href="#verification">Verification</a>
+          <a href="#hsp-checkout">HSP receipts</a>
+          <a href="#verification">Mainnet 177 &amp; Proof</a>
         </nav>
 
         <div class="topbar-actions">
-          <div class="live-chain-pill" id="liveChainPill" title="Live HashKey Chain Mainnet (177) telemetry">
+          <a href="#mainnetProofPanel" class="live-chain-pill" id="liveChainPill" title="Jump to verified HashKey Chain Mainnet (177) contracts &amp; live USDT proofs">
             <span class="status-dot" id="chainDot"></span>
             <span class="mono" id="chainBlockLabel">HSK 177 · Syncing...</span>
-          </div>
+          </a>
         </div>
       </div>
     </header>
@@ -102,10 +102,61 @@
             </div>
 
             <p class="honest-disclosure">
-              5 wallets run by us to simulate vendors; chain data is live.
+              5 wallets run by us to simulate vendors; chain data &amp; settlements are live.
               <a href="#verification" class="inline-link">Details &rarr;</a>
             </p>
           </aside>
+        </div>
+
+        <!-- LIVE ON-CHAIN PROOF RIBBON (ABOVE THE FOLD — MIRRORS README) -->
+        <div class="container">
+          <div class="hero-proof-bar" aria-label="Verified live on-chain deployments and transactions">
+            <div class="hero-proof-card hero-proof-mainnet">
+              <div class="hero-proof-head">
+                <strong>HashKey Chain Mainnet (177) &middot; Real USDT</strong>
+                <span class="badge badge-emerald">Blockscout + Sourcify</span>
+              </div>
+              <div class="hero-proof-links mono text-xs">
+                <span>
+                  Clearinghouse
+                  <a href="https://hashkey.blockscout.com/address/0x83D3f2a855eBB9DfbF16C89D7b453f8D0fC0959b" class="inline-link" target="_blank" rel="noreferrer">0x83D3...959b</a>
+                  &middot; Factory
+                  <a href="https://hashkey.blockscout.com/address/0x67F029a84BBb0bD61405E53f97D41171553c4611" class="inline-link" target="_blank" rel="noreferrer">0x67F0...4611</a>
+                </span>
+                <span>
+                  Ep #1 sweep
+                  <a href="https://hashkey.blockscout.com/tx/0x601a2132265d633560213ae84887cc9aa06924c475d0c1c4f3ef1b5025f5bcef" class="inline-link" target="_blank" rel="noreferrer">0x601a...bcef</a>
+                  &middot; Ep #2 default
+                  <a href="https://hashkey.blockscout.com/tx/0xa9555290b9ac0b5b2aabdb8c23193309489c9cedc4939ba902c81a9d74bc985b" class="inline-link" target="_blank" rel="noreferrer">0xa955...985b</a>
+                  (<span class="strong-emerald">4/4 paid</span>)
+                </span>
+              </div>
+              <a href="#mainnetProofPanel" class="inline-link text-xs">Inspect full Mainnet 177 proofs &rarr;</a>
+            </div>
+
+            <div class="hero-proof-card">
+              <div class="hero-proof-head">
+                <strong>Sepolia HSP QA (11155111) &middot; Attributed</strong>
+                <span class="badge badge-emerald">Sourcify exact_match</span>
+              </div>
+              <div class="hero-proof-links mono text-xs">
+                <span>
+                  Clearinghouse
+                  <a href="https://sepolia.etherscan.io/address/0x837fEbE8be788333048E42e142262b0dDC12BE4a" class="inline-link" target="_blank" rel="noreferrer">0x837f...BE4a</a>
+                  &middot;
+                  <a href="https://repo.sourcify.dev/11155111/0x837fEbE8be788333048E42e142262b0dDC12BE4a" class="inline-link" target="_blank" rel="noreferrer">Sourcify</a>
+                </span>
+                <span>
+                  Ep #1
+                  <a href="https://sepolia.etherscan.io/tx/0xe9255b6ce00c6041229dae50ddea210d898c2ffce69bdd265f4fea08cec7dfa2" class="inline-link" target="_blank" rel="noreferrer">0xe925...dfa2</a>
+                  &middot; Ep #2
+                  <a href="https://sepolia.etherscan.io/tx/0x18534a70421d2c5a7066b71f08bca84d94574114852cbea2d14ebf242a50a5a3" class="inline-link" target="_blank" rel="noreferrer">0x1853...a5a3</a>
+                  (bond <span class="strong-emerald">50000&rarr;50074</span>)
+                </span>
+              </div>
+              <a href="#hsp-checkout" class="inline-link text-xs">Inspect live HSP QA receipts &rarr;</a>
+            </div>
+          </div>
         </div>
       </section>
 
