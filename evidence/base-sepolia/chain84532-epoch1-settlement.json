@@ -1,0 +1,122 @@
+{
+  "recordedAtIso": "2026-12-01T12:57:35.739Z",
+  "mode": "LIVE_HSP_QA_AND_ONCHAIN",
+  "epochId": 1,
+  "settlementChainId": 84532,
+  "settlementNetwork": "base-sepolia",
+  "clearinghouseAddress": "0xbae42a71a523663c4e5b867d7937b1554debcac6",
+  "tokenAddress": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+  "debtorAddress": "0xd87e8046e2417e5DB00Ac14E45bF52B7Ce824Ae0",
+  "predictedCreate2PayTo": "0x73437848f76feAAAf202E193092D7Bb3685f535d",
+  "payToHadZeroCodeBeforeSweep": true,
+  "paymentPlan": "sweep-only",
+  "orderId": "CLEARLINE-EP1-1796127924563",
+  "paymentSafeObservedAtIso": "2026-12-01T12:26:01.888Z",
+  "paymentFinalizedObservedAtIso": null,
+  "attributionReported": "true",
+  "hspQaReport": {
+    "paymentStatus": "payment-safe",
+    "hackathonTeam": "Clearline",
+    "teamAttributionVerified": true,
+    "network": "base-sepolia",
+    "rawAuthorizationAmount": "182055",
+    "recipientAddress": "0x73437848f76feAAAf202E193092D7Bb3685f535d",
+    "payerAddress": "0xd87e8046e2417e5DB00Ac14E45bF52B7Ce824Ae0",
+    "transactionHash": "0x7b9eff4e3cbbf8f29725c274a8012f54d0a4155e28d8123b161acce0be8b7625",
+    "statusNote": "HSP last reported payment-safe. base-sepolia finalized the transfer at block 66032620 and HSP returned gateway lookup error 10003."
+  },
+  "receiverBalanceBeforeSweepRaw": "182055",
+  "sweepTxHash": "0x5af44e2c8e735e53536c3ba690d32dd793cfc550bad3ede4e0bdb0761dedb8e5",
+  "settleTxHash": "0x4c56bf7b025d0b2e033da092314c92cc1ee7bc679e67ce6a0f24084addb406aa",
+  "claimTxHashes": [
+    "0xad5442f416bf8cc105431df4a9c589dc754b9c78fd93b2142fc72f8e0f4e53d8",
+    "0xa2b9338eb3c23beefbd0cbf96af51008f809209ad30e270fdf30612fbbe2f090",
+    "0xa7105bae3c8a34969e729c2bd41c06177982d7e1d3cb16bd778fe3f3be3b776e",
+    "0x5902960eb279075812f5adeef3a9b497f297ef2dc10ffc819fcf2c343b1b11a8"
+  ],
+  "claimFailures": [],
+  "debtorLegOutcome": "paid",
+  "debtorBondBeforeRaw": "50000",
+  "debtorBondAfterRaw": "50055",
+  "reusableBondIntact": true,
+  "creditorReconciliation": [
+    {
+      "account": "0x805aF1fA89638D7cc5E4ae3Ee000d852a0839b55",
+      "expectedRaw": "66000",
+      "allocatedRaw": "66000",
+      "paidOutRaw": "66000",
+      "claimableRaw": "0",
+      "beforeRaw": "0",
+      "afterRaw": "66000",
+      "deltaRaw": "66000",
+      "matched": true
+    },
+    {
+      "account": "0xdEc0F80a5dEfA0373817386851d314d90f80173a",
+      "expectedRaw": "23000",
+      "allocatedRaw": "23000",
+      "paidOutRaw": "23000",
+      "claimableRaw": "0",
+      "beforeRaw": "0",
+      "afterRaw": "23000",
+      "deltaRaw": "23000",
+      "matched": true
+    },
+    {
+      "account": "0xe7561Ecb740300e78CCF0824d9703fD35cD6f678",
+      "expectedRaw": "35000",
+      "allocatedRaw": "35000",
+      "paidOutRaw": "35000",
+      "claimableRaw": "0",
+      "beforeRaw": "0",
+      "afterRaw": "35000",
+      "deltaRaw": "35000",
+      "matched": true
+    },
+    {
+      "account": "0xE825890e8aC8418199cA01F7058a1672279D79d6",
+      "expectedRaw": "58000",
+      "allocatedRaw": "58000",
+      "paidOutRaw": "58000",
+      "claimableRaw": "0",
+      "beforeRaw": "0",
+      "afterRaw": "58000",
+      "deltaRaw": "58000",
+      "matched": true
+    }
+  ],
+  "allCreditorsReconciled": true,
+  "hspTracking": {
+    "startedAtIso": "2026-12-01T12:25:30.178Z",
+    "observations": [
+      {
+        "observedAtIso": "2026-12-01T12:25:30.522Z",
+        "status": "payment-submitted",
+        "attributionVerified": true
+      },
+      {
+        "observedAtIso": "2026-12-01T12:25:45.872Z",
+        "status": "payment-included",
+        "attributionVerified": true,
+        "transactionHash": "0x7b9eff4e3cbbf8f29725c274a8012f54d0a4155e28d8123b161acce0be8b7625"
+      },
+      {
+        "observedAtIso": "2026-12-01T12:26:01.888Z",
+        "status": "payment-safe",
+        "attributionVerified": true,
+        "transactionHash": "0x7b9eff4e3cbbf8f29725c274a8012f54d0a4155e28d8123b161acce0be8b7625"
+      }
+    ],
+    "lastLookupError": {
+      "observedAtIso": "2026-12-01T12:56:26.229Z",
+      "code": "10003"
+    }
+  },
+  "onChainRecovery": {
+    "authorized": true,
+    "gatewayErrorCode": 10003,
+    "paymentBlock": "66030325",
+    "verifiedFinalizedBlock": "66032620",
+    "method": "base-sepolia consensus finality and ERC-20 transfer receipt"
+  }
+}

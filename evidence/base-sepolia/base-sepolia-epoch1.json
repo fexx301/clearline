@@ -1,0 +1,35 @@
+{
+  "network": "base-sepolia",
+  "chainId": 84532,
+  "clearinghouse": "0xbae42a71a523663c4e5b867d7937b1554debcac6",
+  "epochId": 1,
+  "epochRoot": "0xa8fb45525f7c06114028bf9b36da103e3260499adec946799af099eb292fdba2",
+  "excludedRoot": "0x08a896765cde2c4f3b9e5e603b94460b37f1ce278f5ec38e717b9c3e2970f1a1",
+  "settlementDeadline": 1796149284,
+  "debtors": [
+    {
+      "account": "0xd87e8046e2417e5DB00Ac14E45bF52B7Ce824Ae0",
+      "amountRaw": "182000",
+      "payTo": "0x73437848f76feAAAf202E193092D7Bb3685f535d"
+    }
+  ],
+  "creditors": [
+    {
+      "account": "0x805aF1fA89638D7cc5E4ae3Ee000d852a0839b55",
+      "amountRaw": "66000"
+    },
+    {
+      "account": "0xdEc0F80a5dEfA0373817386851d314d90f80173a",
+      "amountRaw": "23000"
+    },
+    {
+      "account": "0xe7561Ecb740300e78CCF0824d9703fD35cD6f678",
+      "amountRaw": "35000"
+    },
+    {
+      "account": "0xE825890e8aC8418199cA01F7058a1672279D79d6",
+      "amountRaw": "58000"
+    }
+  ],
+  "openEpochTx": "0x06f5c7947c897281230e31bb13346fa2e0e9c894762f8854d1814e83da757a32"
+}

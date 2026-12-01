@@ -1,0 +1,29 @@
+{
+  "network": "base-sepolia",
+  "chainId": 84532,
+  "settlementToken": "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+  "coordinator": "0x94C2fE8E98E0A47f6517431E353B54f6b2F9Fdc4",
+  "sourceCommit": "f2c6ee1",
+  "factory": {
+    "address": "0x83d3f2a855ebb9dfbf16c89d7b453f8d0fc0959b",
+    "transactionHash": "0x17c8016e48bb3888ca1e92bf275bdceef4a8d3066b8a863c170ddb9c5f0fab35",
+    "block": "66029022",
+    "gasUsed": "575392",
+    "runtimeCodeHash": "0xe0c5613971d144a7b6721b4d771450094b8d2dd7e2b29210c30c8683caf3269d"
+  },
+  "clearinghouse": {
+    "address": "0xBAe42a71a523663C4e5B867D7937B1554Debcac6",
+    "transactionHash": "0x545dcf741dd819667f64d781c6b5f078eba0fb94b1f9f6dcf60a99bd4bb6ed7d",
+    "block": "66029024",
+    "gasUsed": "3792446",
+    "runtimeCodeHash": "0x33f2c8880b0b89dfdb830873748abee379a28a1bb915426c1c9a749931e58f1e"
+  },
+  "verification": {
+    "sourcify": "exact_match",
+    "verifiedAt": "2026-12-01T12:22:48Z",
+    "factoryMatchId": "60389054",
+    "clearinghouseMatchId": "60389079",
+    "factoryUrl": "https://repo.sourcify.dev/84532/0x83D3f2a855eBB9DfbF16C89D7b453f8D0fC0959b",
+    "clearinghouseUrl": "https://repo.sourcify.dev/84532/0xBAe42a71a523663C4e5B867D7937B1554Debcac6"
+  }
+}
