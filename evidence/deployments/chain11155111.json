@@ -17,5 +17,13 @@
     "block": "12242260",
     "gasUsed": "26807202",
     "runtimeCodeHash": "0x79c19f11406c975bdd02767a1f2b127456cda7fbfe5c2d050ef326a82c88172a"
+  },
+  "verification": {
+    "sourcify": "exact_match",
+    "verifiedAt": "2026-12-01T06:57:28Z",
+    "clearinghouseMatchId": "60374561",
+    "factoryMatchId": "60374564",
+    "clearinghouseUrl": "https://repo.sourcify.dev/11155111/0x837fEbE8be788333048E42e142262b0dDC12BE4a",
+    "factoryUrl": "https://repo.sourcify.dev/11155111/0xCCEA757f47dffA82085b6517b9BEB06e29c26D92"
   }
 }

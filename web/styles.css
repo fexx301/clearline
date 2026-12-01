@@ -996,6 +996,85 @@ h3 {
 }
 
 /* HSP CHECKOUT */
+.live-settlement-card {
+  margin-bottom: 24px;
+  border-color: #cdd6ff;
+  background: linear-gradient(180deg, #f8faff 0%, #ffffff 34%);
+}
+
+.live-settlement-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.live-settlement-meta {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  margin-bottom: 16px;
+}
+
+.live-meta-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.live-mini-badge {
+  font-size: 10.5px;
+  padding: 2px 7px;
+  vertical-align: middle;
+  text-decoration: none;
+}
+
+.live-epochs-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 16px;
+  margin-bottom: 14px;
+}
+
+.live-epoch-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  padding: 16px;
+  min-width: 0;
+}
+
+.live-raw-details {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+.live-raw-details summary {
+  cursor: pointer;
+  font-weight: 550;
+  color: var(--ink-secondary);
+}
+
+.live-raw-details[open] summary {
+  margin-bottom: 10px;
+}
+
+.replay-subhead {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 8px 0 14px;
+}
+
 .checkout-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -1339,6 +1418,10 @@ h3 {
   text-underline-offset: 2px;
 }
 
+.addr-row > :last-child {
+  text-align: right;
+}
+
 /* FOOTER */
 .footer {
   padding: 28px 0 40px;
@@ -1427,6 +1510,8 @@ h3 {
   .hero-grid,
   .two-col-cards,
   .graph-layout,
+  .live-settlement-meta,
+  .live-epochs-grid,
   .checkout-grid,
   .default-grid,
   .evidence-grid {

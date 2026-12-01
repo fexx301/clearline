@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildCyclicAuditEpoch } from "../engine/src/desk.ts";
@@ -19,6 +19,15 @@ const MIME: Record<string, string> = {
   ".json": "application/json; charset=utf-8",
   ".svg": "image/svg+xml",
 };
+
+const STATIC_FILES = new Set([
+  "index.html",
+  "styles.css",
+  "app.js",
+  "assets/clearline-logo.svg",
+  "assets/clearline-logo-dark.svg",
+  "assets/clearline-mark.svg",
+]);
 
 function serializeBigInts(value: unknown): unknown {
   if (typeof value === "bigint") return value.toString();
@@ -67,6 +76,22 @@ async function readOptionalJson(filePath: string): Promise<unknown | null> {
     return JSON.parse(raw);
   } catch {
     return null;
+  }
+}
+
+async function readJsonDir(dirPath: string): Promise<Array<Record<string, unknown>>> {
+  try {
+    const entries = (await readdir(dirPath)).filter((name) => name.endsWith(".json")).sort();
+    const out: Array<Record<string, unknown>> = [];
+    for (const entry of entries) {
+      const parsed = await readOptionalJson(resolve(dirPath, entry));
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        out.push(parsed as Record<string, unknown>);
+      }
+    }
+    return out;
+  } catch {
+    return [];
   }
 }
 
@@ -122,13 +147,22 @@ const server = createServer(async (req, res) => {
 
     if (url.pathname === "/api/evidence") {
       const liveSettlement = await readOptionalJson(resolve(EVIDENCE_DIR, "live-settlement-receipt.json"));
+      const liveSettlements = (await readJsonDir(resolve(EVIDENCE_DIR, "settlements"))).sort((a, b) => {
+        const chainDiff = Number(a.settlementChainId ?? 0) - Number(b.settlementChainId ?? 0);
+        return chainDiff !== 0 ? chainDiff : Number(a.epochId ?? 0) - Number(b.epochId ?? 0);
+      });
+      const deployments = (await readJsonDir(resolve(EVIDENCE_DIR, "deployments"))).sort(
+        (a, b) => Number(a.chainId ?? 0) - Number(b.chainId ?? 0),
+      );
       const liveDeskSaved = await readOptionalJson(resolve(EVIDENCE_DIR, "live-desk-run.json"));
       res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
       res.end(
         JSON.stringify({
           liveSettlement,
+          liveSettlements,
+          deployments,
           liveDeskSaved,
-          status: liveSettlement ? "LIVE_RECEIPTS_RECORDED" : "PENDING_HSP_QA_SETTLEMENT",
+          status: liveSettlement || liveSettlements.length > 0 ? "LIVE_RECEIPTS_RECORDED" : "PENDING_HSP_QA_SETTLEMENT",
         }),
       );
       return;
@@ -147,6 +181,11 @@ const server = createServer(async (req, res) => {
     }
 
     const relPath = url.pathname === "/" ? "index.html" : url.pathname.replace(/^\/+/, "");
+    if (!STATIC_FILES.has(relPath)) {
+      res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Not found");
+      return;
+    }
     const safePath = resolve(__dirname, relPath);
     if (safePath !== __dirname && !safePath.startsWith(__dirname + sep)) {
       res.writeHead(403);

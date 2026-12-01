@@ -567,9 +567,38 @@
           <div class="section-head">
             <div>
               <p class="eyebrow">Official HSP agentic payment flow</p>
-              <h2>Approve and sign the final net payment.</h2>
+              <h2>Live HSP settlements &amp; two-gate checkout.</h2>
             </div>
-            <span class="badge badge-amber">QA simulation</span>
+            <span class="badge badge-amber" id="hspSectionBadge">QA simulation</span>
+          </div>
+
+          <section class="card live-settlement-card" id="liveSettlementPanel" hidden>
+            <div class="live-settlement-head">
+              <div>
+                <p class="eyebrow no-margin">Recorded live on-chain receipts</p>
+                <h3 style="margin-top:4px">Verified Sepolia HSP QA settlements</h3>
+                <p class="muted text-sm no-margin" id="liveSettlementSubtitle">
+                  Loading recorded on-chain HSP settlement receipts...
+                </p>
+              </div>
+              <span class="badge" id="liveSettlementStatus"></span>
+            </div>
+            <div class="live-settlement-meta" id="liveSettlementMeta"></div>
+            <div class="live-epochs-grid" id="liveEpochsGrid"></div>
+            <details class="live-raw-details">
+              <summary class="text-sm">Inspect raw settlement JSON receipts</summary>
+              <pre class="mono qa-json" id="liveSettlementJson"></pre>
+            </details>
+          </section>
+
+          <div class="replay-subhead">
+            <div>
+              <h3>Interactive two-gate checkout replay</h3>
+              <p class="muted text-sm no-margin">
+                Step through the local signing firewall and both mandatory HSP human confirmation gates without broadcasting a transaction.
+              </p>
+            </div>
+            <span class="badge badge-amber">Simulated replay</span>
           </div>
 
           <div class="checkout-grid">
@@ -648,7 +677,8 @@
                   Review the locked quote, then <code class="inline-code">submit_payment</code> &rarr;
                   <code class="inline-code">query_payment</code> (poll 15s) &rarr;
                   <code class="inline-code">sweepDebtor()</code> &rarr;
-                  <code class="inline-code">settleEpoch()</code>
+                  <code class="inline-code">settleEpoch()</code> &rarr;
+                  <code class="inline-code">claimFor()</code>
                 </p>
                 <button class="btn btn-primary btn-sm" id="confirmGate2Btn" type="button" disabled>
                   Confirm #2: Submit &amp; settle epoch
@@ -670,16 +700,6 @@
               </div>
             </article>
           </div>
-          <section class="qa-report" id="liveSettlementPanel" hidden>
-            <div class="qa-report-head">
-              <h3>Live settlement receipt</h3>
-              <span class="badge" id="liveSettlementStatus"></span>
-            </div>
-            <details>
-              <summary class="text-sm">Payment, sweep, and creditor payouts</summary>
-              <pre class="mono qa-json" id="liveSettlementJson"></pre>
-            </details>
-          </section>
         </div>
       </section>
 
@@ -731,27 +751,39 @@
               <span class="badge badge-emerald">25 / 25 Foundry pass</span>
               <h3>Smart contracts &amp; invariants</h3>
               <ul class="evidence-list">
-                <li><strong>Unit &amp; fuzz:</strong> 10 tests (256-run default fuzz, CREATE2 sweep, reusable deposits, post-default throttle, mid-epoch safety-fund lock, Tier 3 pro-rata wipeout isolation).</li>
-                <li><strong>Stateful invariants:</strong> 6 invariants &times; 4,096 random calls each (24,576 calls): solvency, deposit conservation, honest deposits untouched, active debit &le; 4&times; deposit, safety-fund throttle, zero stranded tokens.</li>
+                <li><strong>Unit &amp; fuzz:</strong> 17 tests (256-run default fuzz, EIP-712 participant approvals, CREATE2 sweep, pull-payment <code class="inline-code">claimFor()</code>, duplicate <code class="inline-code">recoverExcess()</code>, reusable deposits, post-default throttle, mid-epoch safety-fund lock, Tier 3 wipeout isolation).</li>
+                <li><strong>Stateful invariants:</strong> 6 invariants &times; 4,096 random calls each (24,576 calls across 11 handler actions): solvency, deposit conservation, honest deposits untouched, active debit &le; 4&times; deposit, safety-fund throttle, zero stranded tokens.</li>
                 <li><strong>Live HSK Chain 177 fork:</strong> 2/2 passed against real mainnet USDT (<code class="inline-code">0xf1b5...</code>) &amp; USDC.e (<code class="inline-code">0x054e...</code>).</li>
               </ul>
               <code class="cmd-line mono">forge test --root contracts -vv</code>
             </article>
 
             <article class="card">
-              <span class="badge badge-emerald">19 / 19 Engine pass</span>
+              <span class="badge badge-emerald">20 / 20 Engine pass</span>
               <h3>Clearing engine &amp; HSP client</h3>
               <ul class="evidence-list">
                 <li><strong>Independent ticket signatures &amp; anti-omission:</strong> the signed admission path refuses tickets not signed by their payer (<code class="inline-code">FORGED_TICKET_SIGNATURE</code>); 1,000 random shuffles produce identical <code class="inline-code">epochRoot</code>; hash-chained receipts catch dropped bills (<code class="inline-code">TICKET_OMITTED_FROM_EPOCH</code>).</li>
                 <li><strong>Serialized reservations &amp; auto-throttle:</strong> Monotonic <code class="inline-code">debtorSeq</code> blocks concurrent double-booking (<code class="inline-code">CONCURRENT_CAPACITY_CONFLICT</code>), invalid tickets, and post-default depletion (<code class="inline-code">COVER1_POOL_UNDERFUNDED</code>).</li>
-                <li><strong>HSP EIP-3009, Permit2 &amp; doc guards:</strong> Strict 8-tool MCP handshake, viem EIP-712 signing &amp; self-verification, Permit2/EIP-3009 firewall, <code class="inline-code">30043</code> re-quote loop, creditor reconciliation, plus automated doc-count &amp; refusal-coverage guards.</li>
+                <li><strong>HSP EIP-3009, Permit2 &amp; recovery:</strong> Strict 8-tool MCP handshake, viem EIP-712 signing &amp; self-verification, Permit2/EIP-3009 firewall, <code class="inline-code">30043</code> re-quote loop, consensus-finalized on-chain recovery verification, creditor reconciliation, plus automated doc-count &amp; refusal-coverage guards.</li>
               </ul>
               <code class="cmd-line mono">./scripts/review.sh</code>
             </article>
 
             <article class="card">
-              <h3>HashKey Chain Mainnet (177) references</h3>
+              <h3>Contracts &amp; network references</h3>
               <div class="addr-list mono text-xs">
+                <div class="addr-row">
+                  <span>Sepolia HSP QA Clearinghouse</span>
+                  <span id="sepoliaDeployCell">
+                    <a href="https://sepolia.etherscan.io/address/0x837fEbE8be788333048E42e142262b0dDC12BE4a" target="_blank" rel="noreferrer">0x837f...BE4a</a>
+                    &middot;
+                    <a href="https://repo.sourcify.dev/11155111/0x837fEbE8be788333048E42e142262b0dDC12BE4a" target="_blank" rel="noreferrer">Sourcify</a>
+                  </span>
+                </div>
+                <div class="addr-row">
+                  <span>HashKey Mainnet (177) Clearinghouse</span>
+                  <span class="muted" id="mainnetDeployCell">Deployment queued (Mainnet 177)</span>
+                </div>
                 <div class="addr-row">
                   <span>Mainnet USDT (6 dec)</span>
                   <a href="https://hashkey.blockscout.com/address/0xf1b50ed67a9e2cc94ad3c477779e2d4cbfff9029" target="_blank" rel="noreferrer">0xf1b5...f029</a>
@@ -771,10 +803,6 @@
                 <div class="addr-row">
                   <span>Chainlink CCIP Router (177)</span>
                   <a href="https://hashkey.blockscout.com/address/0xf2Fd62c083F3BF324e99ce157D1a42d7EbA77f1d" target="_blank" rel="noreferrer">0xf2Fd...7f1d</a>
-                </div>
-                <div class="addr-row">
-                  <span>Clearline deployment &amp; live receipts</span>
-                  <span class="muted" id="deploymentStatusCell">Live settlement receipt pending</span>
                 </div>
               </div>
             </article>
