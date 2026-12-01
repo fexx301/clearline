@@ -1,0 +1,31 @@
+{
+  "network": "hashkey-mainnet",
+  "chainId": 177,
+  "settlementToken": "0xf1b50ed67a9e2cc94ad3c477779e2d4cbfff9029",
+  "coordinator": "0x94C2fE8E98E0A47f6517431E353B54f6b2F9Fdc4",
+  "sourceCommit": "72ddccef61516e5b1fa3bfcc4d6a01b618196af4",
+  "factory": {
+    "address": "0x67F029a84BBb0bD61405E53f97D41171553c4611",
+    "transactionHash": "0x05e147a34d42a1c012c882d149f77db85198d296a90524602980244b79e1376e",
+    "block": "30882208",
+    "gasUsed": "575392",
+    "runtimeCodeHash": "0xe0c5613971d144a7b6721b4d771450094b8d2dd7e2b29210c30c8683caf3269d"
+  },
+  "clearinghouse": {
+    "address": "0x83D3f2a855eBB9DfbF16C89D7b453f8D0fC0959b",
+    "transactionHash": "0x1497079cc04696b5488536f7ceb2e63514f67ef95287a4f78e570f3739cb3226",
+    "block": "30882210",
+    "gasUsed": "3792446",
+    "runtimeCodeHash": "0xe426dcc2d54f956479fab6c6bb8dec29768b3c88f0cf1c49dbed2e23e776c013"
+  },
+  "verification": {
+    "blockscout": "verified",
+    "sourcify": "exact_match",
+    "clearinghouseMatchId": "60376316",
+    "factoryMatchId": "60376315",
+    "blockscoutClearinghouseUrl": "https://hashkey.blockscout.com/address/0x83D3f2a855eBB9DfbF16C89D7b453f8D0fC0959b",
+    "blockscoutFactoryUrl": "https://hashkey.blockscout.com/address/0x67F029a84BBb0bD61405E53f97D41171553c4611",
+    "clearinghouseUrl": "https://repo.sourcify.dev/177/0x83D3f2a855eBB9DfbF16C89D7b453f8D0fC0959b",
+    "factoryUrl": "https://repo.sourcify.dev/177/0x67F029a84BBb0bD61405E53f97D41171553c4611"
+  }
+}

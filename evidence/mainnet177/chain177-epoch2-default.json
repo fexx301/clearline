@@ -1,0 +1,81 @@
+{
+  "recordedAtIso": "2026-12-01T08:03:50.000Z",
+  "mode": "ONCHAIN_COVER1_DEFAULT_WATERFALL",
+  "settlementRail": "HashKey Chain Mainnet (177) live Cover-1 default liquidation on real USDT (0xf1b50ed67a9e2cc94ad3c477779e2d4cbfff9029)",
+  "epochId": 2,
+  "settlementChainId": 177,
+  "settlementNetwork": "hashkey-mainnet",
+  "clearinghouseAddress": "0x83D3f2a855eBB9DfbF16C89D7b453f8D0fC0959b",
+  "tokenAddress": "0xf1b50ed67a9e2cc94ad3c477779e2d4cbfff9029",
+  "debtorAddress": "0xd87e8046e2417e5DB00Ac14E45bF52B7Ce824Ae0",
+  "predictedCreate2PayTo": "0xB41968C7Fa2d0eDDB282ff6DEdbb3455b5Ea0722",
+  "epochRoot": "0x4eb22889587d8a64cdf8f7fc90e6ba0626f88bcd6a05a4f6c27d49c30ff30150",
+  "excludedRoot": "0x2a1246fcbfdb8828c1e94e0a354369abb5b9e952152558fd2b3a3c118d640092",
+  "openEpochTxHash": "0x45efe74607633d971f7f2feb52098e52c9e33ab843730f0a5b1e2be73d28346f",
+  "liquidateDefaultTxHash": "0xa9555290b9ac0b5b2aabdb8c23193309489c9cedc4939ba902c81a9d74bc985b",
+  "settleTxHash": "0x58d11f9a062afc22387376aaf9361549d6fa3cfb5043c0d54db0beca44ed649e",
+  "claimTxHashes": [
+    "0xefd8e7f3f083e638c023ee09ff7dc1cc28a3981ca7b31f35528355d3de6b266e",
+    "0xa98080029ce0d34f4d1567e4b105cb8eab9bdcbc82c9fefaca607072553a9268",
+    "0x9fc7fbd75d7ab9b6e0d9e3a6cc3a7238cc0c4f553d17b920950f2eab9d0cbc5a",
+    "0xa2b487198b74d00e32c2ea3b5d2b823e18a592f5625419a4c8ba518f5517591a"
+  ],
+  "debtorLegOutcome": "liquidated",
+  "debtorBondBeforeRaw": "50000",
+  "debtorBondAfterRaw": "0",
+  "debtorFrozen": true,
+  "debtorDefaultCount": 1,
+  "defaultFundBeforeRaw": "150000",
+  "defaultFundAfterRaw": "18000",
+  "honestMemberBondUntouchedRaw": "50000",
+  "honestMemberDefaultFundShareAfterRaw": "4500",
+  "round2MaxNetDebitBeforeRaw": "200000",
+  "round2MaxNetDebitAfterRaw": "68000",
+  "creditorReconciliation": [
+    {
+      "account": "0x805aF1fA89638D7cc5E4ae3Ee000d852a0839b55",
+      "expectedRaw": "66000",
+      "allocatedRaw": "66000",
+      "paidOutRaw": "66000",
+      "claimableRaw": "0",
+      "beforeRaw": "66000",
+      "afterRaw": "132000",
+      "deltaRaw": "66000",
+      "matched": true
+    },
+    {
+      "account": "0xdEc0F80a5dEfA0373817386851d314d90f80173a",
+      "expectedRaw": "23000",
+      "allocatedRaw": "23000",
+      "paidOutRaw": "23000",
+      "claimableRaw": "0",
+      "beforeRaw": "23000",
+      "afterRaw": "46000",
+      "deltaRaw": "23000",
+      "matched": true
+    },
+    {
+      "account": "0xe7561Ecb740300e78CCF0824d9703fD35cD6f678",
+      "expectedRaw": "35000",
+      "allocatedRaw": "35000",
+      "paidOutRaw": "35000",
+      "claimableRaw": "0",
+      "beforeRaw": "35000",
+      "afterRaw": "70000",
+      "deltaRaw": "35000",
+      "matched": true
+    },
+    {
+      "account": "0xE825890e8aC8418199cA01F7058a1672279D79d6",
+      "expectedRaw": "58000",
+      "allocatedRaw": "58000",
+      "paidOutRaw": "58000",
+      "claimableRaw": "0",
+      "beforeRaw": "58000",
+      "afterRaw": "116000",
+      "deltaRaw": "58000",
+      "matched": true
+    }
+  ],
+  "allCreditorsReconciled": true
+}
