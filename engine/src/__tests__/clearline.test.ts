@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { encodeEventTopics, parseAbi, recoverAddress } from "viem";
+import { encodeAbiParameters, encodeEventTopics, parseAbi, recoverAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import {
   CapacityReservationLedger,
@@ -17,10 +17,13 @@ import { computeMultilateralNetting } from "../netting.ts";
 import {
   buildSubmitPaymentArgs,
   collectClaims,
+  findRecoverableHspContext,
   matchesFinalizedCancellation,
   mergeSettlementReceipt,
   reconcileCreditorDeltas,
   signHspEip712Payload,
+  verifyFinalizedTransferToReceiver,
+  type FinalizedTransferReader,
   type LiveSettlementEvidence,
 } from "../settleRunner.ts";
 import { signObligationTicket, verifyObligationTicketSignature } from "../ticketAuth.ts";
@@ -790,4 +793,150 @@ test("Settlement runner: a failed middle claim never stops later creditors, a re
   assert.throws(() => buildSubmitPaymentArgs(prepared, finalized("PR2", "182000"), recorded), /different payment request/);
   assert.throws(() => buildSubmitPaymentArgs(prepared, finalized("PR1", "182000", "DETAIL2"), recorded), /different payment request/);
   assert.throws(() => buildSubmitPaymentArgs(prepared, finalized("PR1", "182001"), recorded), /changed the quoted x402 payload/);
+});
+
+test("On-chain recovery verifies consensus-finalized ERC-20 transfer, rejects unfinalized/reorged/mismatched receipts, and preserves recovery metadata on re-runs", async () => {
+  const token = "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238" as HexAddress;
+  const debtor = "0xd87e8046e2417e5DB00Ac14E45bF52B7Ce824Ae0" as HexAddress;
+  const receiver = "0x0bbb17277CC15855c1507DF34e2FF8Deda79fDC1" as HexAddress;
+  const other = "0x0000000000000000000000000000000000000bad" as HexAddress;
+  const txHash = `0x${"ab".repeat(32)}` as const;
+  const blockHash = `0x${"cd".repeat(32)}` as const;
+
+  assert.equal(findRecoverableHspContext(undefined), undefined);
+  assert.equal(
+    findRecoverableHspContext({
+      startedAtIso: "2026-11-30T17:28:30Z",
+      observations: [{ observedAtIso: "2026-11-30T17:31:08Z", status: "payment-safe", attributionVerified: true, transactionHash: txHash }],
+    }),
+    undefined,
+    "no lookup error recorded yet",
+  );
+  assert.equal(
+    findRecoverableHspContext({
+      startedAtIso: "2026-11-30T17:28:30Z",
+      observations: [{ observedAtIso: "2026-11-30T17:28:31Z", status: "payment-submitted", attributionVerified: true }],
+      lastLookupError: { observedAtIso: "2026-11-30T17:58:30Z", code: "10003" },
+    }),
+    undefined,
+    "no on-chain tx hash observed",
+  );
+  const candidate = findRecoverableHspContext({
+    startedAtIso: "2026-11-30T17:28:30Z",
+    observations: [
+      { observedAtIso: "2026-11-30T17:28:31Z", status: "payment-submitted", attributionVerified: true },
+      { observedAtIso: "2026-11-30T17:31:08Z", status: "payment-safe", attributionVerified: true, transactionHash: txHash },
+    ],
+    lastLookupError: { observedAtIso: "2026-11-30T17:58:30Z", code: "10003" },
+  });
+  assert.deepEqual(candidate, {
+    gatewayErrorCode: 10003,
+    txHash,
+    lastStatus: "payment-safe",
+    attributionVerified: true,
+  });
+
+  const makeTransferLog = (logToken: HexAddress, from: HexAddress, to: HexAddress, value: bigint) => ({
+    address: logToken,
+    topics: encodeEventTopics({
+      abi: parseAbi(["event Transfer(address indexed from, address indexed to, uint256 value)"]),
+      eventName: "Transfer",
+      args: { from, to },
+    }),
+    data: encodeAbiParameters([{ type: "uint256" }], [value]),
+  });
+
+  const makeReader = (overrides: {
+    status?: "success" | "reverted";
+    receiptBlock?: bigint;
+    finalizedBlock?: bigint;
+    canonicalHash?: `0x${string}`;
+    logToken?: HexAddress;
+    logFrom?: HexAddress;
+    logTo?: HexAddress;
+    logValue?: bigint;
+    finalizedBalance?: bigint;
+  } = {}): FinalizedTransferReader => ({
+    getBlock: async (args) => {
+      if ("blockTag" in args) return { number: overrides.finalizedBlock ?? 12_244_970n, hash: `0x${"ff".repeat(32)}` };
+      return { number: args.blockNumber, hash: overrides.canonicalHash ?? blockHash };
+    },
+    getTransactionReceipt: async () =>
+      ({
+        status: overrides.status ?? "success",
+        blockNumber: overrides.receiptBlock ?? 12_244_901n,
+        blockHash,
+        logs: [
+          makeTransferLog(
+            overrides.logToken ?? token,
+            overrides.logFrom ?? debtor,
+            overrides.logTo ?? receiver,
+            overrides.logValue ?? 182_037n,
+          ),
+        ],
+      }) as unknown as Awaited<ReturnType<FinalizedTransferReader["getTransactionReceipt"]>>,
+    readContract: async () => overrides.finalizedBalance ?? 182_037n,
+  });
+
+  const expected = { token, debtor, receiver, minAmountRaw: 182_000n, txHash };
+  const verified = await verifyFinalizedTransferToReceiver(makeReader(), expected);
+  assert.equal(verified.paymentBlock, 12_244_901n);
+  assert.equal(verified.verifiedFinalizedBlock, 12_244_970n);
+  assert.equal(verified.transferredRaw, 182_037n);
+
+  await assert.rejects(verifyFinalizedTransferToReceiver(makeReader({ status: "reverted" }), expected), /did not succeed/);
+  await assert.rejects(verifyFinalizedTransferToReceiver(makeReader({ finalizedBlock: 12_244_900n }), expected), /not yet finalized/);
+  await assert.rejects(
+    verifyFinalizedTransferToReceiver(makeReader({ canonicalHash: `0x${"ee".repeat(32)}` }), expected),
+    /does not match canonical block/,
+  );
+  await assert.rejects(verifyFinalizedTransferToReceiver(makeReader({ logToken: other }), expected), /below required/);
+  await assert.rejects(verifyFinalizedTransferToReceiver(makeReader({ logTo: other }), expected), /below required/);
+  await assert.rejects(verifyFinalizedTransferToReceiver(makeReader({ logValue: 181_999n }), expected), /below required/);
+  await assert.rejects(verifyFinalizedTransferToReceiver(makeReader({ finalizedBalance: 181_999n }), expected), /finalized balance/);
+
+  // Recovery evidence survives a subsequent claims-only ONCHAIN_SETTLEMENT_ONLY re-run
+  const recoveredRun = {
+    mode: "LIVE_HSP_QA_AND_ONCHAIN",
+    orderId: "CLEARLINE-EP2-1",
+    attributionReported: "true",
+    hspQaReport: formatHspQaReport({
+      status: "payment-safe",
+      merchantName: "Clearline",
+      attributionVerified: true,
+      network: "sepolia",
+      tokenTotalRaw: "182037",
+      toPayAddress: receiver,
+      payerAddress: debtor,
+      txSignature: txHash,
+      statusNote: "Recovered after 10003",
+    }),
+    onChainRecovery: {
+      authorized: true,
+      gatewayErrorCode: 10003,
+      paymentBlock: "12244901",
+      verifiedFinalizedBlock: "12244970",
+      method: "sepolia consensus finality and ERC-20 transfer receipt",
+    },
+    claimTxHashes: ["0x1"],
+    sweepTxHash: "0xs",
+    settleTxHash: "0xe",
+    debtorBondBeforeRaw: "50037",
+    debtorBondAfterRaw: "50074",
+  } as unknown as LiveSettlementEvidence;
+  const claimsRerun = {
+    mode: "ONCHAIN_SETTLEMENT_ONLY",
+    orderId: "none",
+    attributionReported: "not-queried",
+    claimTxHashes: ["0x2"],
+    sweepTxHash: "not-needed",
+    settleTxHash: "not-needed",
+    debtorBondAfterRaw: "50074",
+  } as unknown as LiveSettlementEvidence;
+  const merged = mergeSettlementReceipt(recoveredRun, claimsRerun);
+  assert.equal(merged.mode, "LIVE_HSP_QA_AND_ONCHAIN");
+  assert.equal(merged.attributionReported, "true");
+  assert.equal(merged.hspQaReport.paymentStatus, "payment-safe");
+  assert.equal(merged.onChainRecovery?.gatewayErrorCode, 10003);
+  assert.equal(merged.onChainRecovery?.verifiedFinalizedBlock, "12244970");
 });

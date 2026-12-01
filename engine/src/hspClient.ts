@@ -41,15 +41,18 @@ export function formatHspQaReport(params: {
   toPayAddress?: string;
   payerAddress?: string;
   txSignature?: string;
+  statusNote?: string;
 }): HspQaReport {
-  let statusNote = "Continue polling every 15s.";
-  if (params.status === "payment-safe") {
-    statusNote =
-      "The transaction is on-chain and has received half of the required block confirmations. It is not yet finalized.";
-  } else if (params.status === "payment-finalized") {
-    statusNote = "The payment has reached final confirmation.";
-  } else if (params.status === "payment-failed") {
-    statusNote = "Payment failed; inspect payment.status_reason.";
+  let statusNote = params.statusNote ?? "Continue polling every 15s.";
+  if (!params.statusNote) {
+    if (params.status === "payment-safe") {
+      statusNote =
+        "The transaction is on-chain and has received half of the required block confirmations. It is not yet finalized.";
+    } else if (params.status === "payment-finalized") {
+      statusNote = "The payment has reached final confirmation.";
+    } else if (params.status === "payment-failed") {
+      statusNote = "Payment failed; inspect payment.status_reason.";
+    }
   }
 
   return {

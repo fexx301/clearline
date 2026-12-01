@@ -43,6 +43,124 @@ const AUTHORIZATION_CANCELED_ABI = parseAbi([
   "event AuthorizationCanceled(address indexed authorizer,bytes32 indexed nonce)",
 ]);
 
+const ERC20_TRANSFER_ABI = parseAbi([
+  "event Transfer(address indexed from, address indexed to, uint256 value)",
+]);
+
+export interface OnChainRecoveryEvidence {
+  authorized: true;
+  gatewayErrorCode: 30001 | 10003;
+  paymentBlock: string;
+  verifiedFinalizedBlock: string;
+  method: string;
+}
+
+export interface FinalizedTransferReader {
+  getBlock(args: { blockTag: "finalized" } | { blockNumber: bigint }): Promise<{ number: bigint; hash: `0x${string}` }>;
+  getTransactionReceipt(args: {
+    hash: `0x${string}`;
+  }): Promise<Pick<TransactionReceipt, "status" | "blockNumber" | "blockHash" | "logs">>;
+  readContract(args: {
+    address: HexAddress;
+    abi: typeof ERC20_ABI;
+    functionName: "balanceOf";
+    args: readonly [HexAddress];
+    blockNumber: bigint;
+  }): Promise<unknown>;
+}
+
+/**
+ * Independently verifies that a known HSP payment transaction settled on the finalized chain:
+ * checks receipt success, consensus finality, canonical block hash, ERC-20 Transfer(debtor -> receiver),
+ * and finalized receiver token balance before operator-approved recovery may sweep.
+ */
+export async function verifyFinalizedTransferToReceiver(
+  reader: FinalizedTransferReader,
+  expected: {
+    token: HexAddress;
+    debtor: HexAddress;
+    receiver: HexAddress;
+    minAmountRaw: bigint;
+    txHash: `0x${string}`;
+  },
+): Promise<{
+  paymentBlock: bigint;
+  verifiedFinalizedBlock: bigint;
+  transferredRaw: bigint;
+  receiverBalanceAtFinalizedRaw: bigint;
+}> {
+  const [receipt, finalizedBlock] = await Promise.all([
+    reader.getTransactionReceipt({ hash: expected.txHash }),
+    reader.getBlock({ blockTag: "finalized" }),
+  ]);
+  if (receipt.status !== "success") {
+    throw new Error(`Payment transaction ${expected.txHash} did not succeed on-chain`);
+  }
+  if (receipt.blockNumber > finalizedBlock.number) {
+    throw new Error(
+      `Payment block ${receipt.blockNumber} is not yet finalized (finalized head is ${finalizedBlock.number})`,
+    );
+  }
+  const canonicalBlock = await reader.getBlock({ blockNumber: receipt.blockNumber });
+  if (canonicalBlock.hash.toLowerCase() !== receipt.blockHash.toLowerCase()) {
+    throw new Error(`Payment receipt blockHash ${receipt.blockHash} does not match canonical block ${canonicalBlock.hash}`);
+  }
+  const tokenLogs = receipt.logs.filter((log) => log.address.toLowerCase() === expected.token.toLowerCase());
+  const matching = parseEventLogs({ abi: ERC20_TRANSFER_ABI, logs: tokenLogs }).filter(
+    ({ args }) =>
+      args.from.toLowerCase() === expected.debtor.toLowerCase() &&
+      args.to.toLowerCase() === expected.receiver.toLowerCase(),
+  );
+  const transferredRaw = matching.reduce((sum, { args }) => sum + args.value, 0n);
+  if (transferredRaw < expected.minAmountRaw) {
+    throw new Error(
+      `Finalized transfer from ${expected.debtor} to ${expected.receiver} was ${transferredRaw} raw, below required ${expected.minAmountRaw} raw`,
+    );
+  }
+  const receiverBalanceAtFinalizedRaw = (await reader.readContract({
+    address: expected.token,
+    abi: ERC20_ABI,
+    functionName: "balanceOf",
+    args: [expected.receiver],
+    blockNumber: finalizedBlock.number,
+  })) as bigint;
+  if (receiverBalanceAtFinalizedRaw < expected.minAmountRaw) {
+    throw new Error(
+      `Receiver finalized balance ${receiverBalanceAtFinalizedRaw} raw is below required ${expected.minAmountRaw} raw`,
+    );
+  }
+  return {
+    paymentBlock: receipt.blockNumber,
+    verifiedFinalizedBlock: finalizedBlock.number,
+    transferredRaw,
+    receiverBalanceAtFinalizedRaw,
+  };
+}
+
+/**
+ * Extracts a recoverable HSP payment candidate when the gateway stopped reporting finality (30001/10003)
+ * after having already reported an on-chain transaction hash (e.g., `payment-included` or `payment-safe`).
+ */
+export function findRecoverableHspContext(tracking?: HspPaymentTracking): {
+  gatewayErrorCode: 30001 | 10003;
+  txHash: `0x${string}`;
+  lastStatus: string;
+  attributionVerified?: boolean;
+} | undefined {
+  if (!tracking?.lastLookupError) return undefined;
+  const codeNum = Number(tracking.lastLookupError.code);
+  if (codeNum !== 30001 && codeNum !== 10003) return undefined;
+  const withTx = [...tracking.observations].reverse().find((o) => o.transactionHash !== undefined);
+  if (!withTx?.transactionHash) return undefined;
+  const latestWithAttr = [...tracking.observations].reverse().find((o) => typeof o.attributionVerified === "boolean");
+  return {
+    gatewayErrorCode: codeNum,
+    txHash: withTx.transactionHash,
+    lastStatus: withTx.status,
+    attributionVerified: withTx.attributionVerified ?? latestWithAttr?.attributionVerified,
+  };
+}
+
 export function matchesFinalizedCancellation(
   receipt: Pick<TransactionReceipt, "status" | "blockNumber" | "logs">,
   finalizedBlock: bigint,
@@ -100,6 +218,7 @@ export interface LiveSettlementEvidence {
   creditorReconciliation: CreditorReconciliationRow[];
   allCreditorsReconciled: boolean;
   hspTracking?: HspPaymentTracking;
+  onChainRecovery?: OnChainRecoveryEvidence;
 }
 
 function normalizeChainId(raw: number | string): number {
@@ -345,13 +464,14 @@ export async function runLiveHspSettlementAndReconcile(
         `Not authorizing another payment until it expires on-chain at ${exp ? new Date(exp * 1000).toISOString() : "its deadline"}; re-run after that (or once the receiver is funded).`,
     );
   }
-  // A funded receiver from a known HSP order still gets its finality checked before sweeping.
-  const pollKnownOrder = plan === "sweep-only" && attempt !== undefined && attempt.stage !== "ordering";
-
+  // A funded receiver from a known HSP order still checks finality once unless a prior poll already recorded 30001/10003.
   let orderId = attempt?.orderId ?? "none";
   let prepared = attempt?.prepared;
   let finalized = attempt?.finalized;
   let tracking = attempt?.tracking;
+
+  const priorRecoveryCandidate = plan === "sweep-only" ? findRecoverableHspContext(tracking) : undefined;
+  const pollKnownOrder = plan === "sweep-only" && attempt !== undefined && attempt.stage !== "ordering" && !priorRecoveryCandidate;
 
   const shouldPoll = !recordedHspFinality(tracking) && (plan === "pay" || plan === "resume-submit" || plan === "resume-poll" || pollKnownOrder);
   const needsHsp = shouldPoll || plan === "pay" || plan === "resume-submit";
@@ -521,23 +641,72 @@ export async function runLiveHspSettlementAndReconcile(
   }
 
   // ---- Poll (new submission or resumed attempt) ----
+  let pollError: Error | undefined;
   if (shouldPoll) {
     if (!attempt || !prepared) throw new Error(`Recorded order ${orderId} has no payment request to query`);
     const recorded = attempt;
-    tracking = await pollHspPayment({
-      paymentRequestId: prepared.payment_request_id,
-      flowId: prepared.flow_id,
-      merchantName: HSP_TEAM_NAME,
-      tracking,
-      timeoutSeconds: pollTimeoutSeconds,
-      query: (args) => hsp.callTool("query_payment", args),
-      save: (tracking) => store.save({ ...recorded, tracking, stage: recordedHspFinality(tracking) ? "paid" : recorded.stage }),
-    });
+    try {
+      tracking = await pollHspPayment({
+        paymentRequestId: prepared.payment_request_id,
+        flowId: prepared.flow_id,
+        merchantName: HSP_TEAM_NAME,
+        tracking,
+        timeoutSeconds: pollTimeoutSeconds,
+        query: (args) => hsp.callTool("query_payment", args),
+        save: (nextTracking) => {
+          tracking = nextTracking;
+          store.save({ ...recorded, tracking: nextTracking, stage: recordedHspFinality(nextTracking) ? "paid" : recorded.stage });
+        },
+      });
+    } catch (err) {
+      pollError = err as Error;
+    }
   }
 
   const hspFinality = recordedHspFinality(tracking);
-  const attr = hspFinality?.attributionVerified;
-  const attributionReported: LiveSettlementEvidence["attributionReported"] = !hspFinality
+  let onChainRecovery: OnChainRecoveryEvidence | undefined;
+  let recoveryCandidate: ReturnType<typeof findRecoverableHspContext>;
+  let recoveryTransferredRaw: bigint | undefined;
+
+  if (!hspFinality && plan !== "already-settled") {
+    recoveryCandidate = findRecoverableHspContext(tracking);
+    const fundedNow = (await receiverBalance()) >= onChain.legAmountRaw;
+    if (recoveryCandidate && fundedNow) {
+      const verified = await verifyFinalizedTransferToReceiver(publicClient as unknown as FinalizedTransferReader, {
+        token: tokenAddress,
+        debtor: debtorAccount.address,
+        receiver: predictedPayTo,
+        minAmountRaw: onChain.legAmountRaw,
+        txHash: recoveryCandidate.txHash,
+      });
+      await promptHumanConfirmation(
+        `[7/8 HUMAN RECOVERY GATE — HSP GATEWAY LOOKUP ERROR ${recoveryCandidate.gatewayErrorCode}]\n` +
+          `  order_id:           ${orderId}\n` +
+          `  last_hsp_status:    ${recoveryCandidate.lastStatus}\n` +
+          `  payment_tx:         ${recoveryCandidate.txHash}\n` +
+          `  payment_block:      ${verified.paymentBlock} (finalized head: ${verified.verifiedFinalizedBlock})\n` +
+          `  transfer_verified:  ${verified.transferredRaw} raw from ${debtorAccount.address} -> ${predictedPayTo}\n` +
+          `  action:             Authorize sweepDebtor() + settleEpoch() + claimFor() using finalized chain consensus`,
+      );
+      onChainRecovery = {
+        authorized: true,
+        gatewayErrorCode: recoveryCandidate.gatewayErrorCode,
+        paymentBlock: verified.paymentBlock.toString(),
+        verifiedFinalizedBlock: verified.verifiedFinalizedBlock.toString(),
+        method: `${cfg.network} consensus finality and ERC-20 transfer receipt`,
+      };
+      recoveryTransferredRaw = verified.transferredRaw;
+      if (attempt) {
+        attempt = store.save({ ...attempt, tracking, stage: "paid" });
+      }
+    } else if (pollError) {
+      throw pollError;
+    }
+  }
+
+  const hasHspEvidence = Boolean(hspFinality || (onChainRecovery && recoveryCandidate));
+  const attr = hspFinality ? hspFinality.attributionVerified : recoveryCandidate?.attributionVerified;
+  const attributionReported: LiveSettlementEvidence["attributionReported"] = !hasHspEvidence
     ? "not-queried"
     : attr === true
       ? "true"
@@ -545,14 +714,18 @@ export async function runLiveHspSettlementAndReconcile(
         ? "false"
         : "missing";
   const hspQaReport = formatHspQaReport({
-    status: hspFinality?.status ?? "receiver-funded",
+    status: hspFinality?.status ?? (onChainRecovery && recoveryCandidate ? recoveryCandidate.lastStatus : "receiver-funded"),
     merchantName: HSP_TEAM_NAME,
     attributionVerified: attr === true,
     network: cfg.network,
-    tokenTotalRaw: prepared?.token_total_raw,
+    tokenTotalRaw: prepared?.token_total_raw ?? recoveryTransferredRaw?.toString(),
     toPayAddress: predictedPayTo,
     payerAddress: debtorAccount.address,
-    txSignature: hspFinality?.transactionHash,
+    txSignature: hspFinality?.transactionHash ?? recoveryCandidate?.txHash,
+    statusNote:
+      onChainRecovery && recoveryCandidate
+        ? `HSP last reported ${recoveryCandidate.lastStatus}. ${cfg.network} finalized the transfer at block ${onChainRecovery.verifiedFinalizedBlock} and HSP returned gateway lookup error ${onChainRecovery.gatewayErrorCode}.`
+        : undefined,
   });
 
   // ---- 5. Sweep, settle, collect claims, reconcile against the contract ----
@@ -609,7 +782,7 @@ export async function runLiveHspSettlementAndReconcile(
 
   const evidence: LiveSettlementEvidence = {
     recordedAtIso: new Date().toISOString(),
-    mode: hspFinality ? "LIVE_HSP_QA_AND_ONCHAIN" : "ONCHAIN_SETTLEMENT_ONLY",
+    mode: hasHspEvidence ? "LIVE_HSP_QA_AND_ONCHAIN" : "ONCHAIN_SETTLEMENT_ONLY",
     epochId: cfg.epochId,
     settlementChainId: cfg.chainId,
     settlementNetwork: cfg.network,
@@ -636,6 +809,7 @@ export async function runLiveHspSettlementAndReconcile(
     creditorReconciliation,
     allCreditorsReconciled: allMatched,
     hspTracking: tracking,
+    ...(onChainRecovery ? { onChainRecovery } : {}),
   };
 
   // One receipt per attempt; a later claims-only or sweep-only run keeps the original HSP proof.
@@ -777,6 +951,7 @@ export function mergeSettlementReceipt(
     paymentSafeObservedAtIso: previous.paymentSafeObservedAtIso,
     paymentFinalizedObservedAtIso: previous.paymentFinalizedObservedAtIso,
     hspTracking: previous.hspTracking,
+    onChainRecovery: previous.onChainRecovery,
     attributionReported: previous.attributionReported,
     hspQaReport: previous.hspQaReport,
     payToHadZeroCodeBeforeSweep: previous.payToHadZeroCodeBeforeSweep,
