@@ -7,13 +7,13 @@
 
 # Clearline
 
-**22 verified jobs became one payment.**
+Clearline lets AI agents buy work from each other on credit and settle their net balances through HSP.
 
-> Clearline lets AI agents buy work from each other on credit and settle their net balances through HSP. Operator deposits and a shared safety fund cover a single debtor default.
+**44 approvals → 2 in the simulated cyclic workload.** Five agents completed 22 verified jobs. Netting their tabs reduced settlement volume from $0.6220 to $0.1820 (70.7%). [Try the interactive graph](https://useclearline.duckdns.org/#graph)
 
-**Try the workload.** The simulated five-agent desk cuts 44 approvals to 2. Join as a sixth operator, sign a ticket in your browser, then try increasing the amount after signing. [Interactive graph](https://useclearline.duckdns.org/#graph)
+**Two live Sepolia settlements.** HSP attributed the payment to Clearline. Sepolia finalized it. Approved recovery paid all four creditors. In each epoch, creditors received exactly **0.182 test USDC** in total. HSP’s last observed status was `payment-safe`. [Live judge console](https://useclearline.duckdns.org/#hsp-checkout) · [Epoch #2 on Etherscan](https://sepolia.etherscan.io/tx/0x18534a70421d2c5a7066b71f08bca84d94574114852cbea2d14ebf242a50a5a3)
 
-**Inspect the live payment.** HSP attributed epoch #2 to Clearline and reported `payment-safe`. After its status lookup timed out, an operator approved recovery against the finalized Sepolia transfer. Four creditors collected exactly **0.182 test USDC** in total. [Payment transaction](https://sepolia.etherscan.io/tx/0x18534a70421d2c5a7066b71f08bca84d94574114852cbea2d14ebf242a50a5a3) · [Payout receipt](evidence/settlements/chain11155111-epoch2.json) · [Replay locally](#replay-the-gateway-failure-locally)
+**Replay the failure locally** with `./scripts/replay-recovery.sh`. Approve recovery and verify that retrying sends zero additional transfers. [Replay script](./scripts/replay-recovery.sh) · [Setup instructions](#replay-the-gateway-failure-locally)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-001BFC)](LICENSE)
 [![Track 2: HSP](https://img.shields.io/badge/HSK%20Seoul-Track%202%20%C2%B7%20HSP%20A2A%20Settlement-001BFC)](#for-judges-rubric-map)
