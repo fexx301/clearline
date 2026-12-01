@@ -73,7 +73,7 @@
   <text x="524" y="261" class="mono" font-size="9.5" fill="#64748B">22 valid -&gt; 1 net debtor</text>
   <text x="514" y="286" class="sans" font-size="11" font-weight="600" fill="#04070C">Tamper-proof receipt</text>
   <text x="514" y="302" class="mono" font-size="10" fill="#475569">SHA-256 epochRoot</text>
-  <text x="514" y="317" class="mono" font-size="10" fill="#475569">+ AdmissionReceipt chain</text>
+  <text x="514" y="317" class="mono" font-size="10" fill="#475569">+ Receipts &amp; EIP-712 sigs</text>
 
   <!-- Arrow 3 -> 4 -->
   <line x1="710" y1="212" x2="736" y2="212" stroke="#001BFC" stroke-width="2" marker-end="url(#arr-blue)" />
@@ -101,7 +101,7 @@
   <rect x="972" y="96" width="196" height="112" rx="12" fill="#F0FDF4" stroke="#16A34A" stroke-width="1.4" />
   <text x="986" y="117" class="mono" font-size="10" font-weight="700" fill="#15803D">5A. PAID ON TIME</text>
   <text x="986" y="137" class="sans" font-size="13.5" font-weight="700" fill="#04070C">CREATE2 Atomic Sweep</text>
-  <text x="986" y="156" class="mono" font-size="10" fill="#166534">sweepDebtor + settleEpoch</text>
+  <text x="986" y="156" class="mono" font-size="9.5" fill="#166534">sweep + settle + claimFor</text>
   <text x="986" y="174" class="sans" font-size="11" fill="#166534">4 creditors paid 100% ($0.182)</text>
   <text x="986" y="191" class="sans" font-size="11" font-weight="600" fill="#15803D">Deposits untouched for Day 2</text>
 
@@ -115,7 +115,7 @@
 
   <!-- Bottom Invariant Summary Bar -->
   <rect x="32" y="348" width="1136" height="74" rx="10" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.2" />
-  <text x="52" y="372" class="mono" font-size="10.5" font-weight="700" fill="#64748B">PROVEN INVARIANTS (SOLC 0.8.24 + FOUNDRY 24,576 CALLS + MAINNET 177 FORK + 14 ENGINE TESTS)</text>
+  <text x="52" y="372" class="mono" font-size="10.5" font-weight="700" fill="#64748B">PROVEN INVARIANTS (SOLC 0.8.24 + FOUNDRY 25/25 · 24,576 CALLS + MAINNET 177 FORK + 20 ENGINE TESTS)</text>
   <text x="52" y="395" class="sans" font-size="12" fill="#04070C"><tspan font-weight="700" fill="#001BFC">1. Zero-sum conservation:</tspan> sum(debit) == sum(credit) == 182000   ·   <tspan font-weight="700" fill="#001BFC">2. Order-independent:</tspan> 1,000 random shuffles = identical epochRoot</text>
   <text x="52" y="412" class="sans" font-size="12" fill="#04070C"><tspan font-weight="700" fill="#001BFC">3. Honest bonds untouched:</tspan> only defaulter bond + safety fund absorb loss   ·   <tspan font-weight="700" fill="#001BFC">4. Anti-forgery &amp; anti-omission:</tspan> ECDSA signatures + hash-chained receipts</text>
 </svg>
