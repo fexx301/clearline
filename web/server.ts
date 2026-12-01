@@ -147,7 +147,17 @@ const server = createServer(async (req, res) => {
 
     if (url.pathname === "/api/evidence") {
       const liveSettlement = await readOptionalJson(resolve(EVIDENCE_DIR, "live-settlement-receipt.json"));
-      const liveSettlements = (await readJsonDir(resolve(EVIDENCE_DIR, "settlements"))).sort((a, b) => {
+      const rawSettlements = await readJsonDir(resolve(EVIDENCE_DIR, "settlements"));
+      // Deduplicate by (settlementChainId, epochId) so per-attempt files alongside canonical epoch receipts never duplicate cards.
+      const byEpoch = new Map<string, Record<string, unknown>>();
+      for (const row of rawSettlements) {
+        const k = `${row.settlementChainId ?? "?"}:${row.epochId ?? "?"}`;
+        const prev = byEpoch.get(k);
+        if (!prev || String(row.recordedAtIso ?? "") >= String(prev.recordedAtIso ?? "")) {
+          byEpoch.set(k, row);
+        }
+      }
+      const liveSettlements = [...byEpoch.values()].sort((a, b) => {
         const chainDiff = Number(a.settlementChainId ?? 0) - Number(b.settlementChainId ?? 0);
         return chainDiff !== 0 ? chainDiff : Number(a.epochId ?? 0) - Number(b.epochId ?? 0);
       });
