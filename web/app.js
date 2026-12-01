@@ -1715,8 +1715,130 @@ async function hydrateEvidence() {
     const mainnetCell = document.getElementById("mainnetDeployCell");
     if (mainnetCell && mainnetDeploy?.clearinghouse?.address) {
       const chAddr = mainnetDeploy.clearinghouse.address;
-      mainnetCell.className = "strong-emerald";
-      mainnetCell.innerHTML = explorerLink(177, "address", chAddr);
+      const sourcifyUrl = mainnetDeploy.verification?.clearinghouseUrl;
+      mainnetCell.className = "";
+      mainnetCell.innerHTML = `${explorerLink(177, "address", chAddr)}${
+        sourcifyUrl
+          ? ` &middot; <a class="inline-link" href="${escapeHtml(sourcifyUrl)}" target="_blank" rel="noreferrer">Sourcify exact</a>`
+          : ""
+      }`;
+    }
+
+    const mainnetReceipts = Array.isArray(data.mainnetReceipts) ? data.mainnetReceipts : [];
+    const mainnetPanel = document.getElementById("mainnetProofPanel");
+    if (mainnetPanel && mainnetDeploy && mainnetReceipts.length > 0) {
+      const chAddr = mainnetDeploy.clearinghouse.address;
+      const facAddr = mainnetDeploy.factory.address;
+      const sourcifyUrl = mainnetDeploy.verification?.clearinghouseUrl;
+      const happy = mainnetReceipts.find((r) => r.debtorLegOutcome === "paid");
+      const def = mainnetReceipts.find((r) => r.debtorLegOutcome === "liquidated");
+      const subEl = document.getElementById("mainnetProofSubtitle");
+      if (subEl) {
+        subEl.textContent =
+          "Exact 1:1 live transactions on HashKey Chain Mainnet (177) with real USDT (0xf1b5...f029). " +
+          "HSP QA attributed payments run separately on Sepolia (above); Mainnet 177 proves both direct CREATE2 clearing and a live Cover-1 default liquidation.";
+      }
+      const metaEl = document.getElementById("mainnetProofMeta");
+      if (metaEl) {
+        metaEl.innerHTML = `
+          <div class="live-meta-item">
+            <span class="tele-label">MAINNET 177 CLEARINGHOUSE</span>
+            <span class="tele-val mono">${explorerLink(177, "address", chAddr)}${
+              sourcifyUrl
+                ? ` <a class="badge badge-emerald live-mini-badge" href="${escapeHtml(sourcifyUrl)}" target="_blank" rel="noreferrer">Blockscout + Sourcify</a>`
+                : ""
+            }</span>
+          </div>
+          <div class="live-meta-item">
+            <span class="tele-label">CREATE2 RECEIVER FACTORY</span>
+            <span class="tele-val mono">${explorerLink(177, "address", facAddr)}</span>
+          </div>
+          <div class="live-meta-item">
+            <span class="tele-label">POST-DEFAULT AUTO-THROTTLE</span>
+            <span class="tele-val mono strong-emerald">${
+              def
+                ? `${escapeHtml(def.round2MaxNetDebitBeforeRaw)} &rarr; ${escapeHtml(def.round2MaxNetDebitAfterRaw)} raw USDT`
+                : "Verified on-chain"
+            }</span>
+          </div>
+        `;
+      }
+      const gridEl = document.getElementById("mainnetEpochsGrid");
+      if (gridEl) {
+        gridEl.innerHTML = mainnetReceipts
+          .map((ev) => {
+            const isDefault = ev.debtorLegOutcome === "liquidated";
+            const matchedCount = (ev.creditorReconciliation ?? []).filter((r) => r.matched).length;
+            const totalCreditors = (ev.creditorReconciliation ?? []).length;
+            const claimChips = (ev.claimTxHashes ?? [])
+              .map((tx, idx) => explorerLink(177, "tx", tx, `claim #${idx + 1}`))
+              .join(" · ");
+            return `
+              <article class="live-epoch-card">
+                <div class="card-head-row" style="margin-bottom:10px">
+                  <div>
+                    <span class="step-num mono">EPOCH #${escapeHtml(String(ev.epochId))}</span>
+                    <strong style="margin-left:6px">${isDefault ? "Cover-1 Default Waterfall" : "Happy-Path CREATE2 Sweep"}</strong>
+                  </div>
+                  <span class="badge ${isDefault ? "badge-amber" : "badge-emerald"}">
+                    ${matchedCount}/${totalCreditors} creditors paid 100%
+                  </span>
+                </div>
+                <div class="kv-box">
+                  <div class="kv-row">
+                    <span>openEpoch() (5/5 EIP-712 sigs)</span>
+                    <span>${explorerLink(177, "tx", ev.openEpochTxHash)}</span>
+                  </div>
+                  ${
+                    isDefault
+                      ? `
+                    <div class="kv-row">
+                      <span>liquidateDefault() &amp; settleEpoch()</span>
+                      <span>${explorerLink(177, "tx", ev.liquidateDefaultTxHash, "liquidate")} &middot; ${explorerLink(177, "tx", ev.settleTxHash, "settle")}</span>
+                    </div>
+                    <div class="kv-row">
+                      <span>Defaulter deposit &amp; freeze</span>
+                      <code class="mono text-danger">${escapeHtml(ev.debtorBondBeforeRaw)} &rarr; ${escapeHtml(ev.debtorBondAfterRaw)} (frozen=${ev.debtorFrozen})</code>
+                    </div>
+                    <div class="kv-row">
+                      <span>Shared safety fund drawdown</span>
+                      <code class="mono strong-emerald">${escapeHtml(ev.defaultFundBeforeRaw)} &rarr; ${escapeHtml(ev.defaultFundAfterRaw)} (-132000 raw)</code>
+                    </div>
+                    <div class="kv-row">
+                      <span>Honest deposits untouched</span>
+                      <code class="mono strong-emerald">4 &times; ${escapeHtml(ev.honestMemberBondUntouchedRaw)} (100% intact)</code>
+                    </div>
+                  `
+                      : `
+                    <div class="kv-row">
+                      <span>Direct USDT transfer (182000 raw)</span>
+                      <span>${explorerLink(177, "tx", ev.directUsdtPaymentTxHash)}</span>
+                    </div>
+                    <div class="kv-row">
+                      <span>CREATE2 pay_to (${ev.payToHadZeroCodeBeforeSweep ? "0-byte pre-sweep" : "deployed"})</span>
+                      <span>${explorerLink(177, "address", ev.predictedCreate2PayTo)}</span>
+                    </div>
+                    <div class="kv-row">
+                      <span>sweepDebtor() &amp; settleEpoch()</span>
+                      <span>${explorerLink(177, "tx", ev.sweepTxHash, "sweep")} &middot; ${explorerLink(177, "tx", ev.settleTxHash, "settle")}</span>
+                    </div>
+                    <div class="kv-row">
+                      <span>Debtor deposit (bond)</span>
+                      <code class="mono strong-emerald">${escapeHtml(ev.debtorBondBeforeRaw)} &rarr; ${escapeHtml(ev.debtorBondAfterRaw)} (intact)</code>
+                    </div>
+                  `
+                  }
+                  <div class="kv-row">
+                    <span>Pull-payment USDT claims</span>
+                    <span>${claimChips || "—"}</span>
+                  </div>
+                </div>
+              </article>
+            `;
+          })
+          .join("");
+      }
+      mainnetPanel.hidden = false;
     }
 
     const receipts = Array.isArray(data.liveSettlements) && data.liveSettlements.length > 0

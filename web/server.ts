@@ -164,6 +164,9 @@ const server = createServer(async (req, res) => {
       const deployments = (await readJsonDir(resolve(EVIDENCE_DIR, "deployments"))).sort(
         (a, b) => Number(a.chainId ?? 0) - Number(b.chainId ?? 0),
       );
+      const mainnetReceipts = (await readJsonDir(resolve(EVIDENCE_DIR, "mainnet177"))).sort(
+        (a, b) => Number(a.epochId ?? 0) - Number(b.epochId ?? 0),
+      );
       const liveDeskSaved = await readOptionalJson(resolve(EVIDENCE_DIR, "live-desk-run.json"));
       res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
       res.end(
@@ -171,6 +174,7 @@ const server = createServer(async (req, res) => {
           liveSettlement,
           liveSettlements,
           deployments,
+          mainnetReceipts,
           liveDeskSaved,
           status: liveSettlement || liveSettlements.length > 0 ? "LIVE_RECEIPTS_RECORDED" : "PENDING_HSP_QA_SETTLEMENT",
         }),

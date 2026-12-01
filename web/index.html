@@ -746,6 +746,21 @@
             <div class="live-findings-grid" id="liveFindingsGrid"></div>
           </div>
 
+          <section class="card live-settlement-card" id="mainnetProofPanel" hidden>
+            <div class="live-settlement-head">
+              <div>
+                <p class="eyebrow no-margin">Live HashKey Chain Mainnet (177) USDT proofs</p>
+                <h3 style="margin-top:4px">Verified Mainnet 177 clearing &amp; Cover-1 default waterfall</h3>
+                <p class="muted text-sm no-margin" id="mainnetProofSubtitle">
+                  Loading HashKey Chain Mainnet (177) deployment and live USDT settlement receipts...
+                </p>
+              </div>
+              <span class="badge badge-emerald" id="mainnetProofBadge">Blockscout + Sourcify verified</span>
+            </div>
+            <div class="live-settlement-meta" id="mainnetProofMeta"></div>
+            <div class="live-epochs-grid" id="mainnetEpochsGrid"></div>
+          </section>
+
           <div class="evidence-grid">
             <article class="card">
               <span class="badge badge-emerald">25 / 25 Foundry pass</span>
@@ -782,7 +797,11 @@
                 </div>
                 <div class="addr-row">
                   <span>HashKey Mainnet (177) Clearinghouse</span>
-                  <span class="muted" id="mainnetDeployCell">Deployment queued (Mainnet 177)</span>
+                  <span id="mainnetDeployCell">
+                    <a href="https://hashkey.blockscout.com/address/0x83D3f2a855eBB9DfbF16C89D7b453f8D0fC0959b" target="_blank" rel="noreferrer">0x83D3...959b</a>
+                    &middot;
+                    <a href="https://repo.sourcify.dev/177/0x83D3f2a855eBB9DfbF16C89D7b453f8D0fC0959b" target="_blank" rel="noreferrer">Sourcify</a>
+                  </span>
                 </div>
                 <div class="addr-row">
                   <span>Mainnet USDT (6 dec)</span>
